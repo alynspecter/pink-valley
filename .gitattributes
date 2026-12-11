@@ -1,0 +1,5 @@
+site/engine/** binary
+site/data/** binary
+*.wasm binary
+*.pk3 binary
+*.wad binary

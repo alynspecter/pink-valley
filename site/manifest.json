@@ -1,0 +1,40 @@
+{
+ "files": {
+  "engine/gzdoom.data": {
+   "size": 14603022,
+   "hash": "639813ae2fba"
+  },
+  "engine/gzdoom.ini": {
+   "size": 20083,
+   "hash": "1ac2b67d96ae"
+  },
+  "engine/gzdoom.js": {
+   "size": 1059659,
+   "hash": "11c89e319e22"
+  },
+  "engine/gzdoom.wasm": {
+   "size": 13393179,
+   "hash": "88d4b41ea071"
+  },
+  "data/freedoom2.wad": {
+   "size": 8783190,
+   "hash": "8a8ae9a03e99"
+  },
+  "data/pv-core.pk3": {
+   "size": 62162270,
+   "hash": "898c8ce13d67"
+  },
+  "data/pv-maps.pk3": {
+   "size": 13904228,
+   "hash": "536f4f51bd40"
+  },
+  "data/pv-music.pk3": {
+   "size": 43312808,
+   "hash": "98097dbb78e4"
+  },
+  "data/pv-web.pk3": {
+   "size": 1558,
+   "hash": "09c8f518d545"
+  }
+ }
+}
