@@ -1,0 +1,72 @@
+# Builds the GZDoom WebAssembly engine (site/engine/gzdoom.{js,wasm,data}) from
+# ZDoomWeb with the speed patches in tools/engine/patch_engine.py.
+# Run it from the Actions tab ("Run workflow"); the result is attached to the
+# run as the "engine" artifact. Download it into site/engine/, run
+# tools/make_manifest.py, test, then commit.
+name: Build engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      link_opt:
+        description: wasm-opt level for the final link (-O1 .. -O3)
+        default: -O2
+
+env:
+  ZDOOMWEB_REPO: https://github.com/nbarkhina/ZDoomWeb.git
+  ZDOOMWEB_SHA: 243edf64d81a149e4cc9662054ab4ee59df7aafd
+  EMSDK_VERSION: 3.1.49
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch ZDoomWeb source
+        run: |
+          git init zdw && cd zdw
+          git remote add origin "$ZDOOMWEB_REPO"
+          git fetch --depth 1 origin "$ZDOOMWEB_SHA"
+          git checkout FETCH_HEAD
+
+      - name: Patch
+        run: python3 tools/engine/patch_engine.py zdw
+
+      - name: Cache emsdk
+        uses: actions/cache@v4
+        with:
+          path: emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}-v1
+
+      - name: Install Emscripten
+        run: |
+          [ -d emsdk ] || git clone --depth 1 https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+
+      - name: Build
+        run: |
+          source emsdk/emsdk_env.sh
+          cd zdw
+          mkdir -p dist
+          if ! make -j"$(nproc)" LINK_OPT="${{ inputs.link_opt }}" > build.log 2>&1; then
+            tail -n 80 build.log
+            echo "::warning::link with ${{ inputs.link_opt }} failed; retrying the link with -O1"
+            rm -f gzdoom.js gzdoom.wasm gzdoom.data
+            make -j"$(nproc)" LINK_OPT=-O1 2>&1 | tail -n 80
+          fi
+          tail -n 5 build.log || true
+          ls -la gzdoom.js gzdoom.wasm gzdoom.data
+          grep -c "function invoke_" gzdoom.js || echo "0 invoke_ trampolines"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: |
+            zdw/gzdoom.js
+            zdw/gzdoom.wasm
+            zdw/gzdoom.data
+          if-no-files-found: error
