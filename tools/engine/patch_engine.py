@@ -51,39 +51,112 @@ def patch(rel, old, new, count=1):
     print(f'patched {rel}')
 
 
-# GLES renderer: cache sampler state per texture. The GLES backend has no sampler
-# objects, so it re-sets wrap/filter/anisotropy texture parameters (2-5 WebGL
-# calls, each a JS round trip) on every material bind. Texture parameters live on
-# the texture object, so skip the calls when this texture already has the same
-# clamp mode + filter settings.
+# --- 2. WebGL2 sampler objects ------------------------------------------------
+# The GLES backend has no sampler objects: every material bind re-set wrap,
+# filter and anisotropy as texture parameters (glActiveTexture x2 + 3-5
+# glTexParameter, each a JS round trip). In a big outdoor view that was ~6000
+# calls per frame. WebGL2 has sampler objects, so build one per clamp mode
+# (with exactly the parameters the old code set) and bind it to the texture
+# unit; re-binding the same sampler to a unit is skipped.
 GLES = 'src/common/rendering/gles/'
-patch(GLES + 'gles_hwtexture.h', '\tbool mipmapped = false;\n',
-      '\tbool mipmapped = false;\n\tint samplerKey = -1;\t// [web] last sampler state applied to this texture\n')
-patch(GLES + 'gles_hwtexture.cpp', '\t\tglGenTextures(1, &glTexID);\n',
-      '\t\tglGenTextures(1, &glTexID);\n\t\tsamplerKey = -1;\n')
-patch(GLES + 'gles_hwtexture.cpp',
-      '\tGLRenderer->mSamplerManager->Bind(texunit, clampmode, 255);\n\treturn true;\n',
-      '\t{\n'
-      '\t\textern int gles_SamplerStateKey();\n'
-      '\t\tint key = clampmode | (gles_SamplerStateKey() << 8);\n'
-      '\t\tif (key != samplerKey)\n'
-      '\t\t{\n'
-      '\t\t\tsamplerKey = key;\n'
-      '\t\t\tGLRenderer->mSamplerManager->Bind(texunit, clampmode, 255);\n'
-      '\t\t}\n'
-      '\t}\n'
-      '\treturn true;\n')
-patch(GLES + 'gles_samplers.cpp', 'uint8_t FSamplerManager::Bind(int texunit, int num, int lastval)\n',
-      '// [web] everything FSamplerManager::Bind reads, packed so callers can skip\n'
-      '// redundant re-binds (see FHardwareTexture::BindOrCreate).\n'
-      'int gles_SamplerStateKey()\n'
-      '{\n'
-      '\tbool disable = sysCallbacks.DisableTextureFilter && sysCallbacks.DisableTextureFilter();\n'
-      '\tint filter = disable ? 0 : (int)gl_texture_filter;\n'
-      '\tint aniso = (int)(float(gl_texture_filter_anisotropic) * 4.f);\n'
-      '\treturn (filter & 15) | (disable ? 16 : 0) | ((aniso & 0x3ff) << 5);\n'
-      '}\n\n'
-      'uint8_t FSamplerManager::Bind(int texunit, int num, int lastval)\n')
+samp = root / (GLES + 'gles_samplers.cpp')
+t = samp.read_text(encoding='utf-8', errors='surrogateescape')
+a = t.index('uint8_t FSamplerManager::Bind(int texunit, int num, int lastval)\n{')
+b = t.index('void FSamplerManager::SetTextureFilterMode()')
+t = t[:a] + r"""// [web] everything the sampler parameters depend on, packed into one int.
+static int gles_SamplerStateKey()
+{
+	bool disable = sysCallbacks.DisableTextureFilter && sysCallbacks.DisableTextureFilter();
+	int filter = disable ? 0 : (int)gl_texture_filter;
+	int aniso = (int)(float(gl_texture_filter_anisotropic) * 4.f);
+	return (filter & 15) | (disable ? 16 : 0) | ((aniso & 0x3ff) << 5);
+}
+
+static GLuint web_samplers[CLAMP_CAMTEX + 1];
+static GLuint web_bound[IHardwareTexture::MAX_TEXTURES];
+static int web_samplerKey = -1;
+
+static void web_SetupSamplers()
+{
+	int key = gles_SamplerStateKey();
+	if (key == web_samplerKey) return;
+	web_samplerKey = key;
+	if (web_samplers[0] == 0) glGenSamplers(CLAMP_CAMTEX + 1, web_samplers);
+
+	int filter = sysCallbacks.DisableTextureFilter && sysCallbacks.DisableTextureFilter() ? 0 : gl_texture_filter;
+	bool anisoAvailable = gles.anistropicFilterAvailable && (!sysCallbacks.DisableTextureFilter || !sysCallbacks.DisableTextureFilter());
+
+	for (int num = 0; num <= CLAMP_CAMTEX; num++)
+	{
+		GLuint s = web_samplers[num];
+		GLint wrapS = GL_REPEAT, wrapT = GL_REPEAT, minf, magf;
+		float aniso = 1.0f;
+		switch (num)
+		{
+		case CLAMP_X: case CLAMP_NOFILTER_X: wrapS = GL_CLAMP_TO_EDGE; break;
+		case CLAMP_Y: case CLAMP_NOFILTER_Y: wrapT = GL_CLAMP_TO_EDGE; break;
+		case CLAMP_XY: case CLAMP_XY_NOMIP: case CLAMP_NOFILTER_XY: wrapS = wrapT = GL_CLAMP_TO_EDGE; break;
+		default: break;
+		}
+		switch (num)
+		{
+		case CLAMP_NONE: case CLAMP_X: case CLAMP_Y: case CLAMP_XY:
+			minf = TexFilter[filter].minfilter; magf = TexFilter[filter].magfilter; aniso = gl_texture_filter_anisotropic; break;
+		case CLAMP_XY_NOMIP: case CLAMP_CAMTEX:
+			minf = TexFilter[filter].magfilter; magf = TexFilter[filter].magfilter; break;
+		default: // CLAMP_NOFILTER*
+			minf = GL_NEAREST; magf = GL_NEAREST; break;
+		}
+		glSamplerParameteri(s, GL_TEXTURE_WRAP_S, wrapS);
+		glSamplerParameteri(s, GL_TEXTURE_WRAP_T, wrapT);
+		glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, minf);
+		glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, magf);
+		if (anisoAvailable) glSamplerParameterf(s, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+	}
+}
+
+uint8_t FSamplerManager::Bind(int texunit, int num, int lastval)
+{
+	web_SetupSamplers();
+	if (num < 0 || num > CLAMP_CAMTEX) num = CLAMP_NONE;
+	GLuint s = web_samplers[num];
+	if (web_bound[texunit] != s)
+	{
+		web_bound[texunit] = s;
+		glBindSampler(texunit, s);
+	}
+	return 255;
+}
+
+// [web] Post-processing samples its own textures with their texture
+// parameters, so take the samplers off every unit first.
+void FSamplerManager::UnbindAll()
+{
+	for (int i = 0; i < IHardwareTexture::MAX_TEXTURES; i++)
+	{
+		if (web_bound[i] != 0)
+		{
+			glBindSampler(i, 0);
+			web_bound[i] = 0;
+		}
+	}
+}
+
+
+""" + t[b:]
+# the old UnbindAll stub must go (it is now defined above)
+old_stub = 'void FSamplerManager::UnbindAll()\n{\n\n}\n\n'
+if t.count(old_stub) != 1: sys.exit('patch failed: UnbindAll stub not found')
+t = t.replace(old_stub, '', 1)
+samp.write_text(t, encoding='utf-8', errors='surrogateescape')
+print(f'patched {GLES}gles_samplers.cpp (sampler objects)')
+patch(GLES + 'gles_samplers.h', 'class FSamplerManager\n{\n\tvoid UnbindAll();\n\npublic:\n',
+      'class FSamplerManager\n{\npublic:\n\tvoid UnbindAll();\n')
+patch(GLES + 'gles_postprocessstate.cpp', '#include "gles_postprocessstate.h"\n',
+      '#include "gles_postprocessstate.h"\n#include "gles_renderer.h"\n#include "gles_samplers.h"\n')
+patch(GLES + 'gles_postprocessstate.cpp',
+      'FGLPostProcessState::FGLPostProcessState()\n{\n',
+      'FGLPostProcessState::FGLPostProcessState()\n{\n\tGLRenderer->mSamplerManager->UnbindAll();\t// [web] sampler objects off\n')
 
 # --- 3. Skip redundant per-draw uniform / state uploads ----------------------
 # The GLES renderer re-uploaded the projection, view and normal matrices plus
