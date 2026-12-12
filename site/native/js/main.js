@@ -76,10 +76,24 @@ async function boot() {
   const keys = new Set();
   addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyF') { player.noclip = !player.noclip; pmo.vz = 0; } });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  canvas.addEventListener('click', () => canvas.requestPointerLock?.());
+  // Mouse look. Pointer lock with raw input avoids Chrome's movement spikes on
+  // Windows; where pointer lock is refused (embedded views), drag to look.
+  let dragging = false;
+  const lockMouse = async () => {
+    if (document.pointerLockElement === canvas || !canvas.requestPointerLock) return;
+    try { await canvas.requestPointerLock({ unadjustedMovement: true }); }
+    catch { try { await canvas.requestPointerLock(); } catch { /* not allowed here: drag-to-look */ } }
+  };
+  canvas.addEventListener('mousedown', (e) => { dragging = true; lockMouse(); e.preventDefault(); });
+  addEventListener('mouseup', () => { dragging = false; });
+  addEventListener('blur', () => { dragging = false; keys.clear(); });
+  const SENS = 0.0022;
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas) return;
-    pmo.angle -= e.movementX * 0.0025; player.pitch = Math.max(-1.5, Math.min(1.5, (player.pitch || 0) - e.movementY * 0.0025));
+    if (document.pointerLockElement !== canvas && !dragging) return;
+    let dx = e.movementX, dy = e.movementY;
+    if (Math.abs(dx) > 300 || Math.abs(dy) > 300) return; // drop bogus spikes
+    pmo.angle -= dx * SENS;
+    player.pitch = Math.max(-1.2, Math.min(1.2, (player.pitch || 0) - dy * SENS));
   });
   const cmd = () => ({
     forward: (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0),
