@@ -1,0 +1,567 @@
+#include "zcommon.acs"
+
+script "HI" ENTER
+ {
+	FadeTo(0, 0, 0, 1.0, 3.0);
+    CancelFade();
+	ChangeSky("SKY1","SKY1");
+	SetHudSize(960, 540, true);
+	SetMusic ("AMSA");
+	SetActorProperty(0, APROP_Speed, 0.65);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	SPAWNSPOT("BIPEDOSTAL2",26,617);
+	SPAWNSPOT("BIPEDOSTAL2",27,37);
+	Sector_ChangeSound(35,"nomusic");
+	TakeInventory("w",1);
+	SpawnSpotForced("SAWOFF",120,0,0);
+ }
+
+script 1 (void)
+{
+  SetLineTexture(50,SIDE_FRONT,TEXTURE_MIDDLE,"-");
+  SetLineTexture(50,SIDE_BACK,TEXTURE_MIDDLE,"-");
+  SetLineBlocking(50,BLOCK_NOTHING);
+  SetActorProperty(0, APROP_Speed, 0.60);
+}
+
+script 2 (void)
+{
+ SetMusic("NOMUSIC");
+ SetActorProperty(0, APROP_Speed, 0.10);
+}
+
+script 3 (VOID)
+{
+  Thing_Remove(617);
+  Thing_Remove(38);
+  DELAY(10);
+  SetLineSpecial(29,0);
+}
+
+script 4 (VOID)
+{
+  Thing_Remove(617);
+  Thing_Remove(37);
+  SPAWNSPOT("BIPEDOSTAL2",28,38);
+  DELAY(10);
+  SetLineSpecial(32,0);
+}
+
+script 5 (VOID)
+{
+  Thing_Remove(617);
+  Thing_Remove(37);
+  DELAY(10);
+  SetLineSpecial(33,0);
+}
+
+script 6 (VOID)
+{
+  Thing_Remove(37);
+  Thing_Remove(38);
+  DELAY(10);
+  SetLineSpecial(34,0);
+}
+
+script 7 (VOID)
+{
+  Thing_Remove(38);
+}
+
+script 8 (VOID)
+{
+  Floor_LowerToNearest(35,300);
+  ActivatorSound("BOSS/MONDEA",1.0);
+  Delay(20);
+  ActivatorSound("none",1.0);
+}
+
+script 9 (VOID)
+{
+  FadeTo(0,0,0,1.0,1.5);
+  delay(200);
+  Autosave();
+  changesky("blanco","blanco");
+  FadeTo(0,0,0,1.0,1.5);
+  CancelFade();
+  Teleport_NoFog(0,270,49);
+  SetMusic("d_dm2int");
+}
+
+script 10 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,401);
+}
+
+script 11 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,307);
+}
+
+script 12 (void)
+{
+	INT A = (ThingCountName("BIPEDO",570));
+
+	if (A == 0)
+	{
+		PlaySound(0,"CASA/PUERTA");
+		Delay(30);
+		ACS_Execute(1,0);
+		Teleport_NoFog(0,0,404);
+	}
+	 else
+ {
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,404);
+ }
+}
+
+script 13 (void)
+{
+	if (CheckInventory("v") == 1)
+	{
+		PlaySound(0,"CASA/PUERTA");
+		Delay(30);
+		ACS_Execute(1,0);
+		Teleport_NoFog(0,0,406);
+	}
+	 else
+ {
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,406);
+ }
+}
+
+script 14 (void)
+{
+PlaySound(0,"CASA/PUERTAc");
+}
+
+script 15 (void)
+{
+  setmusic("nomusic");
+}
+
+script 16 (void)
+{
+  GiveInventory("v",1);
+}
+
+SCRIPT 17 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,500);
+}
+
+SCRIPT 18 (VOID)
+{
+ACS_Terminate(110,0);
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(36,0,200);
+}
+
+SCRIPT 19 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,501);
+}
+
+SCRIPT 20 (VOID)
+{
+	INT A = CheckInventory("REDCARD");
+	INT B = CHECKINVENTORY("CAJALLAVER");
+
+  if (A + B > 0)
+  {
+	 Floor_LowerInstant(75,0,8);
+	 SetLineTexture(101,SIDE_FRONT,TEXTURE_MIDDLE,"-");
+  }
+    else
+	{
+		delay(10);
+	}
+}
+
+SCRIPT 21 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(80,0,200);
+}
+
+SCRIPT 22 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(81,0,200);
+}
+
+SCRIPT 23 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(82,0,200);
+}
+
+SCRIPT 24 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(83,0,200);
+}
+
+SCRIPT 25 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(84,0,200);
+}
+
+SCRIPT 26 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(85,0,200);
+}
+
+SCRIPT 27 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(86,0,200);
+}
+
+SCRIPT 28 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(87,0,200);
+}
+
+script 29 (void)
+{
+	Floor_LowerInstant(204,0,12);
+	SpawnSpotfacingforced("bipedo",88,0);
+}
+
+SCRIPT 30 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(89,0,200);
+}
+
+SCRIPT 31 (VOID)
+{
+  SetLineTexture(97,SIDE_FRONT,TEXTURE_MIDDLE,"BROWNGRN");
+  SetLineTexture(97,SIDE_BACK,TEXTURE_MIDDLE,"BROWNGRN");
+  SetLineBlocking(97,BLOCK_EVERYTHING);
+}
+
+SCRIPT 32 (VOID)
+{
+  SPAWNSPOTFORCED("JUZGADOR",100,0,0);
+}
+
+SCRIPT 33 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,502);
+}
+
+SCRIPT 34 (VOID)
+{
+	SpawnSpotForced("CAJALLAVEB",105,0,0);
+}
+
+SCRIPT 35 (VOID)
+{
+PlaySound(0,"CASA/PUERTAC");
+}
+
+SCRIPT 36 (VOID)
+{
+  IF (CheckInventory("BLUECARD") > 0)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,503);
+}
+else
+{
+PlaySound(0,"CASA/PUERTAC");
+}
+}
+
+script 37 (void)
+{
+	spawnspot("bipedo",106,0,0);
+}
+
+script 38 (void)
+{
+	spawnspot("bipedo",107,0,0);
+}
+
+
+script 39 (void)
+{
+	SpawnSpotFacingForced("bipedo",108,0);
+}
+
+script 40 (void)
+{
+	spawnspot("bipedo",109,0,0);
+	Light_ChangeToValue(210,0);
+	SetLineSpecial(900,80,900);
+}
+
+SCRIPT 41 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,450);
+SETMUSIC("NOMUSIC");
+}
+
+SCRIPT 42 (VOID)
+{
+  IF (CheckInventory("REDCARD") > 0)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(568,0,0);
+}
+else
+{
+PlaySound(0,"CASA/PUERTAC");
+}
+}
+
+script 43 (void) {
+	SetLineTexture(953,SIDE_FRONT,TEXTURE_BOTTOM,"DOORBL");
+}
+
+SCRIPT 110 (VOID)
+{
+	DELAY(3000);
+	Teleport_NoFog(36,0,200);
+}
+
+script 119 (void)
+{
+	SetMusic("ciclos");
+	ACS_Execute(200,0);
+	SetLineSpecial(717,0);
+}
+
+SCRIPT 200 (VOID)
+{
+	Light_ChangeToValue(200,144);
+	DELAY(820);
+	Light_ChangeToValue(200,143);
+	DELAY(820);
+	Light_ChangeToValue(200,142);
+	  Sector_SetColor(200,255,254,254);
+	  Sector_SetColor(201,255,254,254);
+	DELAY(820);
+	Light_ChangeToValue(200,141);
+	  Sector_SetColor(200,255,253,251);
+	  Sector_SetColor(201,255,253,251);
+DELAY(820);
+	Light_ChangeToValue(200,140);
+DELAY(820);
+  Sector_SetColor(200,255,252,250);
+  Sector_SetColor(201,255,252,250);
+	Light_ChangeToValue(200,139);
+DELAY(820);
+	Light_ChangeToValue(200,138);
+	  Sector_SetColor(200,255,252,249);
+	  Sector_SetColor(201,255,252,249);
+DELAY(820);
+	Light_ChangeToValue(200,137);
+DELAY(820);
+  Sector_SetColor(200,255,251,248);
+  Sector_SetColor(201,255,251,248);
+	Light_ChangeToValue(200,136);
+DELAY(820);
+	Light_ChangeToValue(200,135);
+	  Sector_SetColor(200,255,251,247);
+	   Sector_SetColor(201,255,251,247);
+DELAY(820);
+	Light_ChangeToValue(200,134);
+DELAY(820);
+     Sector_SetColor(200,255,251,246);
+	 Sector_SetColor(201,255,251,246);
+	Light_ChangeToValue(200,133);
+DELAY(820);
+    Sector_SetColor(200,255,250,245);
+	Light_ChangeToValue(200,132);
+DELAY(820);
+    Sector_SetColor(200,255,249,242);
+	Sector_SetColor(201,255,249,242);
+	Light_ChangeToValue(200,131);
+DELAY(820);
+    Sector_SetColor(200,255,248,240);
+	Sector_SetColor(201,255,248,240);
+	Light_ChangeToValue(200,130);
+DELAY(820);
+Sector_SetColor(200,255,247,238);
+Sector_SetColor(201,255,247,238);
+	Light_ChangeToValue(200,129);
+DELAY(820);
+Sector_SetColor(200,255,246,236);
+Sector_SetColor(201,255,246,236);
+	Light_ChangeToValue(200,128);
+DELAY(820);
+Sector_SetColor(200,255,245,234);
+Sector_SetColor(201,255,245,234);
+	Light_ChangeToValue(200,127);
+DELAY(820);
+   Sector_SetColor(200,255,244,232);
+   Sector_SetColor(201,255,244,232);
+	Light_ChangeToValue(200,126);
+DELAY(820);
+    Sector_SetColor(200,255,244,228);
+	Sector_SetColor(201,255,244,228);
+	Light_ChangeToValue(200,125);
+DELAY(820);
+    Sector_SetColor(200,255,244,226);
+	Sector_SetColor(201,255,244,226);
+	Light_ChangeToValue(200,124);
+DELAY(820);
+Sector_SetColor(200,255,244,224);
+Sector_SetColor(201,255,244,224);
+	Light_ChangeToValue(200,123);
+DELAY(820);
+Sector_SetColor(200,255,244,222);
+Sector_SetColor(201,255,244,222);
+	Light_ChangeToValue(200,122);
+DELAY(820);
+Sector_SetColor(200,255,244,220);
+Sector_SetColor(201,255,244,220);
+	Light_ChangeToValue(200,121);
+DELAY(820);
+   Sector_SetColor(200,255,244,219);
+      Sector_SetColor(201,255,244,219);
+	Light_ChangeToValue(200,120);
+	DELAY(820);
+	Sector_SetColor(200,255,242,217);
+	Sector_SetColor(201,255,242,217);
+	Light_ChangeToValue(200,119);
+	DELAY(820);
+	Sector_SetColor(200,255,240,215);
+	Sector_SetColor(201,255,240,215);
+	Light_ChangeToValue(200,118);
+	SetLineSpecial(800,80,300);
+	DELAY(820);
+	Sector_SetColor(200,255,239,213);
+	Sector_SetColor(201,255,239,213);
+	Light_ChangeToValue(200,117);
+	DELAY(820);
+	Sector_SetColor(200,255,238,211);
+	Sector_SetColor(201,255,238,211);
+	Light_ChangeToValue(200,116);
+	DELAY(820);
+	Sector_SetColor(200,255,237,209);
+	Sector_SetColor(201,255,237,209);
+	Light_ChangeToValue(200,115);
+	DELAY(820);
+	Light_ChangeToValue(200,114);
+	Sector_SetColor(200,255,235,207);
+	Sector_SetColor(201,255,235,207);
+	DELAY(820);
+	Sector_SetColor(200,255,233,205);
+	Sector_SetColor(201,255,233,205);
+	SetLineSpecial(802,80,301);
+	Light_ChangeToValue(200,113);
+	DELAY(820);
+	Sector_SetColor(200,255,232,203);
+	Sector_SetColor(201,255,232,203);
+	Light_ChangeToValue(200,112);
+	DELAY(820);
+	Sector_SetColor(200,255,231,201);
+	Sector_SetColor(201,255,231,201);
+	Light_ChangeToValue(200,111);
+	DELAY(820);
+	Sector_SetColor(200,255,230,199);
+	Sector_SetColor(201,255,230,199);
+	Light_ChangeToValue(200,110);
+	DELAY(820);
+	Sector_SetColor(200,255,230,197);
+	Sector_SetColor(201,255,230,197);
+	Light_ChangeToValue(200,109);
+	DELAY(820);
+	Sector_SetColor(200,255,230,195);
+	Sector_SetColor(201,255,230,195);
+	Light_ChangeToValue(200,108);
+	DELAY(820);
+	Sector_SetColor(200,255,230,193);
+	Sector_SetColor(201,255,230,193);
+	Light_ChangeToValue(200,107);
+	DELAY(820);
+	Sector_SetColor(200,255,230,191);
+	Sector_SetColor(201,255,230,191);
+		Light_ChangeToValue(200,105);
+	DELAY(820);
+	Sector_SetColor(200,255,230,189);
+	Sector_SetColor(201,255,230,189);
+		Light_ChangeToValue(200,103);
+	DELAY(820);
+	Sector_SetColor(200,255,230,187);
+	Sector_SetColor(201,255,230,187);
+	Light_ChangeToValue(200,101);
+	DELAY(820);
+		Light_ChangeToValue(200,99);
+	DELAY(820);
+		Light_ChangeToValue(200,97);
+	DELAY(820);
+		Light_ChangeToValue(200,95);
+	DELAY(820);
+			Light_ChangeToValue(200,92);
+	DELAY(820);
+			Light_ChangeToValue(200,89);
+	DELAY(820);
+		SetLineSpecial(804,80,302);
+			Light_ChangeToValue(200,84);
+}
+
+script 300 (void)
+{
+  SetLineSpecial(800,0,0);
+  SpawnSpotFacing("bipedo",801,0);
+}
+
+script 301 (void)
+{
+  SetLineSpecial(802,0,0);
+  SpawnSpotFacing("bipedo",803,0);
+}
+
+script 302 (void)
+{
+  SetLineSpecial(804,0,0);
+  SpawnSpotFacing("bipedo",805,0);
+}
+
+script 900 (void)
+{
+	SpawnSpotFacingForced("matriarca",901,0);
+	SetLineBlocking(902,BLOCK_EVERYTHING);
+    DELAY(10);
+	SetActorProperty(0, APROP_Speed, 0.0);
+    FADETO(0,0,0,1.0,9.0);
+	Thing_Damage(0,100);
+	DELAY(900);
+	SpawnSpotFacingForced("matriarca",901,0);
+}

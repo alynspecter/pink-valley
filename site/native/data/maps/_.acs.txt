@@ -1,0 +1,132 @@
+#include "zcommon.acs"
+
+script "pp" ENTER
+ {
+	GiveInventory("blockwea",1);
+	SetWeapon("blockwea");
+	TakeInventory("isplaying",1);
+    Sector_ChangeSound(72,"nomusic");
+	SetActorProperty(0, APROP_Speed, 0.0);
+	fadeto(0, 0, 0, 1.0, 0.0);
+	SetMusicVolume(0.1);
+	DELAY(230);
+	SetMusic ("CHARADE");
+    delay(100);
+	SetMusicVolume(0.2);
+	    delay(100);
+	SetMusicVolume(0.3);
+	    delay(100);
+	SetMusicVolume(0.4);
+	    delay(100);
+	SetMusicVolume(0.5);
+	    delay(100);
+	SetMusicVolume(0.6);
+	    delay(100);
+	SetMusicVolume(0.7);
+	    delay(100);
+	SetMusicVolume(0.8);
+    DELAY(320);
+	fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+	SetActorProperty(0, APROP_Speed, 0.09);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	Scroll_Texture_Both(1,1000,0,0,0);
+	Scroll_Texture_Both(2,0,1000,0,0);
+	Scroll_Floor(54,0,400,0);
+	ChangeSky("SKY12","SKY12");
+ }
+
+script 3 (void)
+{
+    SetActorProperty(0, APROP_Speed, 0);
+    Delay(500);
+    fadeto(0, 0, 0, 1.0, 7.0);
+    DELAY(400);
+	ChangeSky("SKY13","SKY13");
+	fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+    Teleport_NoFog(0,0,55);
+    SetActorProperty(0, APROP_Speed, 0.14);
+}
+
+script 9 (void)
+{
+	fadeto(0, 0, 0, 1.0, 7.0);
+    DELAY(400);
+	fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+    Teleport_NoFog(71,0,0);
+    SetActorProperty(0, APROP_Speed, 0.10);
+	DELAY(600);
+	fadeto(0, 0, 0, 1.0, 7.0);
+	DELAY(400);
+	fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+    Teleport_NoFog(73,0,0);
+    SetActorProperty(0, APROP_Speed, 0.14);
+    DELAY(600);
+	fadeto(0, 0, 0, 1.0, 7.0);
+	DELAY(400);
+	fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+    Teleport_NoFog(74,0,0);
+    SetActorProperty(0, APROP_Speed, 0.0);
+	DELAY(400);
+	fadeto(0, 0, 0, 1.0, 7.0);
+	DELAY(400);
+    fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+	Teleport_NoFog(70,0,0);
+	DELAY(400);
+	fadeto(0, 0, 0, 1.0, 7.0);
+	DELAY(400);
+    fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+	Teleport_NoFog(0,0,51);
+	SetActorProperty(0, APROP_Speed, 0.10);
+	DELAY(400);
+	fadeto(0, 0, 0, 1.0, 7.0);
+	DELAY(400);
+    fadeto(0, 0, 0, 1.0, 3.0);
+	CANCELFADE();
+	Teleport_NoFog(75,0,0);
+	SetActorProperty(0, APROP_Speed, 0.0);
+	DELAY(400);
+    Exit_Normal(0);
+}
+
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,41);
+}
+script 5 (void)
+{
+Floor_LowerInstant(72,0,30);
+SetActorProperty(0, APROP_Speed, 0);
+DELAY(20);
+fadeto(0, 0, 0, 1.0, 0.0);
+delay(10);
+Teleport_NoFog(0,0,37);
+		DELAY(300);
+		Exit_Normal(0);
+}
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+script 8 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,51);
+}

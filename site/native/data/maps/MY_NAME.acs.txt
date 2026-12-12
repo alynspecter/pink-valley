@@ -1,0 +1,299 @@
+#include "zcommon.acs"
+
+script "ChangeTrack" ENTER
+ {
+	TakeInventory("blockwea",1);
+	ChangeSky("blanco","blanco");
+	SetMusic ("d_dm2int");
+	ACS_Execute(99,0);
+	SpawnSpotForced("sawoff",142,0,0);
+	SetActorProperty(0, APROP_Speed, 0.10);
+	SetGlobalFogParameter (FOGP_DENSITY, 100);
+    SetGlobalFogParameter (FOGP_OUTSIDEDENSITY, 75);
+    Sector_SetFade(47, 100, 100, 100);
+	SetActorState(70,"script1");
+	SetActorState(78,"J");
+	SetActorState(74,"PANIC2");
+	SetActorState(79,"PROTEC");
+	SetActorState(80,"SCRIPT1");
+	SetActorState(82,"SEE");
+ }
+
+ SCRIPT 1 (VOID)
+{
+	SpawnSpotFacing("PACOS",81);
+	SpawnSpotFacing("PACOS",110,500);
+	SpawnSpotFacing("shell",127,0);
+	SpawnSpotFacing("clip",128,0);
+	Thing_SetSpecial(500,229,0,200,0);
+	SpawnSpotForced("CARROPACO",87,87,190);
+}
+script 2 (void)
+{
+Exit_Normal(0);
+}
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,41);
+}
+script 5 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,37);
+}
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+script 8 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+ChangeSky("sky1","sky1");
+Teleport_NoFog(0,0,51);
+SetMusic("NOMUSIC");
+SpawnSpotFacing("PERSONAS",83);
+delay (60);
+SetActorProperty(0, APROP_Speed, 0.80);
+GiveInventory("ESCOPETAYPISTOLA",1);
+GiveInventory("isplaying",1);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+ACS_Execute(100,0);
+}
+
+script 9 (void)
+{
+	SpawnSpot("personas",97,0,0);
+	SpawnSpot("pacos",38,0,0);
+	SetLineSpecial(116,0);
+}
+
+SCRIPT 10 (VOID)
+{
+	SpawnSpot("PERSONAS",100);
+	SpawnSpotFacing("PACOS",98);
+	SpawnSpoT("CARROPACO",99);
+	SetLineSpecial(118,0);
+}
+
+script 11 (void)
+{
+	SpawnSpot("personas",114,0,0);
+	SpawnSpot("pacos",115,0,0);
+	SetLineSpecial(116,0);
+}
+
+script 12 (void)
+{
+	SpawnSpot("personas",119,0,0);
+	SetLineSpecial(120,0);
+}
+
+SCRIPT 13 (VOID)
+{
+	SpawnSpot("personas",102);
+	SpawnSpot("personas",101);
+}
+
+SCRIPT 14 (VOID)
+{
+	SpawnSpotFacing("PERSONAS",72);
+	SetLineSpecial(121,0);
+}
+
+script 15 (void) {
+	SpawnSpot("carropaco",111,0,0);
+	SpawnSpotFacingForced("pacos",121,0);
+}
+
+SCRIPT 16 (VOID)
+{
+	SpawnSpotFacing("PACOS",85,503);
+	Thing_SetSpecial(503,229,0,207,0);
+}
+
+SCRIPT 17 (VOID)
+{
+	SpawnSpotFacing("Shotammo",103);
+	SpawnSpotFacing("STIMPACK",104);
+	SpawnSpotFacing("PACOS",89,503);
+	Thing_SetSpecial(503,229,0,207,FALSE);
+	SpawnSpoT("CARROPACO",88,88,190);
+}
+
+
+SCRIPT 18 (VOID)
+{
+	SpawnSpot("CARROPACO",86);
+	SpawnSpotFacing("PACOS",95);
+	SpawnSpotFacing("PERSONAS",96);
+}
+
+SCRIPT 19 (VOID)
+{
+	SpawnSpotFacing("Shotammo",105);
+	SpawnSpotFacing("STIMPACK",106);
+	SpawnSpotFacing("PACOS",90,505);
+	SpawnSpotFacing("PACOS",93,505);
+	Thing_SetSpecial(505,229,0,208,0);
+	SpawnSpotFacing("CARROPACO",94);
+	SpawnSpoT("CARROPACO",91);
+}
+
+SCRIPT 20 (VOID)
+{
+	SpawnSpotFacing("PACOS",90,504);
+	Thing_SetSpecial(504,229,0,207,0);
+	SpawnSpoT("CARROPACO",91);
+	SpawnSpotFacing("Shotammo",130);
+	SetLineSpecial(129,0);
+}
+
+SCRIPT 21 (VOID)
+{
+	SpawnSpot("CARROPACO ",107);
+	SpawnSpot("PACOS",108);
+	SpawnSpot("Personas",143);
+	SpawnSpotFacing("Shotammo",144);
+}
+
+SCRIPT 22 (VOID)
+{
+	SpawnSpotFacing("PERSONAS",72);
+	SetLineSpecial(145,0);
+}
+
+script 96 (void) {
+
+	 INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+ IF (A >= 50)
+ {
+     SpawnSpotForced("carropaco",137,0,90);
+	 SpawnSpotForced("carropaco",138,0,180);
+	 SpawnSpotFacingForced("pacos",139,0);
+	 SpawnSpotFacingForced("shellbox",140,0);
+	 SetLineSpecial(131,0);
+	 SetLineSpecial(132,0);
+	 SetLineSpecial(141,0);
+	 terminate;
+ }
+ else
+ {
+     delay(10);
+	 }
+}
+
+script 97 (void) {
+
+	 INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+ IF (A >= 50)
+ {
+     SpawnSpotForced("carropaco",133,0,90);
+	 SpawnSpotForced("carropaco",134,0,180);
+	 SpawnSpotFacingForced("pacos",135,0);
+	 SpawnSpotFacingForced("shellbox",136,0);
+	 SetLineSpecial(131,0);
+	 SetLineSpecial(132,0);
+	 SetLineSpecial(141,0);
+	 terminate;
+ }
+ else
+ {
+     delay(10);
+	 }
+}
+
+script 98 (void) {
+
+	 INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+ IF (A >= 50)
+ {
+     SpawnSpotForced("carropaco",123,0,90);
+	 SpawnSpotForced("carropaco",124,0,180);
+	 SpawnSpotFacingForced("pacos",125,0);
+	 SpawnSpotFacingForced("shellbox",126,0);
+	 SetLineSpecial(131,0);
+	 SetLineSpecial(132,0);
+	 SetLineSpecial(141,0);
+	 terminate;
+ }
+ else
+ {
+     delay(10);
+	 }
+}
+
+script 99 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+ if (A >= 1)
+ {
+	 SetMusic("MRNGUY");
+	 terminate;
+ }
+ delay(10);
+ restart;
+}
+
+script 100 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+  if (A >= 65)
+  {
+	ActivatorSound("KIDS/A",1.0);
+	print(s:"\c[BLUE]PIB PASS WITH MONEY :D");
+	GiveInventory("pibtar",1);
+	delay(20);
+	print(s:"\c[RED]KILL THEM ALL OR FUCK OFF");
+	SetWeapon("pibtar");
+	delay(60);
+    TakeInventory("pibtar",1);
+	delay(10);
+	GiveInventory("pibtar",1);
+	SpawnSpotFacing("ELLAWATCH",54);
+	ACS_Execute(101,0);
+	terminate;
+	}
+	 delay(10);
+     restart;
+}
+
+script 101 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+  if (A >= 100)
+  {
+	   SetMusic("nomusic");
+	   SpawnSpotForced("cuadroella",147,0,90);
+	   Teleport_NoFog(148,90,0);
+	   SetLineSpecial(146,80,102);
+	   delay(300);
+	   ActivatorSound("MATRI/SA",0.1);
+	   delay(80);
+	   Exit_Normal(0);
+  }
+   delay(10);
+   restart;
+}
+
+script 102 (void)
+{
+PlaySound(0,"CASA/PUERTAc");
+}

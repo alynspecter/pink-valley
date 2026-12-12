@@ -1,0 +1,358 @@
+#include "zcommon.acs"
+
+script 1 ENTER
+{
+    ChangeSky("RSKY1","RSKY1");
+	SetMusic("HYPOMU");
+	SetMusicVolume(0.8);
+	TAKEINVENTORY("L",10);
+	TAKEINVENTORY("U",10);
+	TAKEINVENTORY("V",10);
+	TAKEINVENTORY("R",10);
+	TAKEINVENTORY("F",10);
+	SetActorState(34,"SCHOCK");
+	SetActorState(41,"SCRIPT1");
+	SetActorState(43,"PROTEC");
+	SetActorState(44,"SCRIPT1");
+	SetActorState(67,"D");
+	SetActorState(68,"D");
+	SpawnSpot("PERSONAS",74);
+	Thing_Deactivate(67);
+	Thing_Deactivate(68);
+	SetLineBlocking(72, BLOCK_PLAYERS);
+	ACS_Execute(100,0);
+}
+
+script 2 (void)
+{
+	Thing_SpawnNoFog(36,157,0);
+}
+
+script 3 (void)
+{
+	Thing_SpawnNoFog(37,157,180);
+	Thing_SpawnNoFog(38,158,180);
+}
+
+script 4 (void)
+{
+	Thing_SpawnNoFog(39,159,180);
+}
+
+script 5 (void)
+{
+	Thing_SpawnNoFog(42,159,180);
+}
+
+script 6 (VOID)
+{
+	if (CheckActorProperty(41,APROP_Health,15) > 1)
+	{SetActorState(41,"ASUS");
+	}
+	else
+	{
+		delay(10);
+	}
+}
+script 7 (VOID)
+ {
+	 IF (CheckInventory("REDCARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,45);
+	 }
+	 ELSE
+		{
+		print(s:"YOU NEED A RED KEY");
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+  script 8 (VOID)
+ {
+	 IF (CheckInventory("BLUECARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,46);
+	 }
+	 ELSE
+		{
+		print(s:"YOU NEED A BLUE KEY");
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+  script 9 (VOID)
+ {
+	 IF (CheckInventory("BLUECARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,47);
+	 }
+	 ELSE
+		{
+		print(s:"YOU NEED A BLUE KEY");
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+ script 10 (VOID)
+ {
+	 IF (CheckInventory("W") == 0)
+	 {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,48);
+    }
+	 else
+	  {
+	 PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 CancelFade();
+	 ACS_Terminate(25,0);
+	 TakeInventory("w",1);
+	 SetActorProperty(0,APROP_Speed,0.80);
+	 SetActorProperty(0,APROP_JumpZ,8.0);
+	 Thing_Destroy(0,1);
+	 SpawnSpotFacing("BACKPACK",81);
+	 SpawnSpotFacing("PACOS",500);
+	 SpawnSpot("PACOS",503,504,0);
+	 SetActorProperty(504,APROP_Ambush,TRUE);
+	 SpawnSpotFacing("PACOESCUDO",501);
+	 SpawnSpotFacing("PACOACORRAZADOM",502);
+	 SpawnSpotFacing("PACOESCUDO",505);
+	 SpawnSpotFacing("PACOACORRAZADO",506);
+	 Teleport_NoFog(0,0,48);
+	 SetMusic("HYPOMU");
+	 SetMusicVolume(0.8);
+	 Thing_Remove(79);
+	 Thing_Deactivate(39);
+	 Thing_Deactivate(37);
+	 Thing_Deactivate(38);
+	 Thing_Deactivate(36);
+	 SetSectorDamage(7,0);
+	 SetSectorDamage(49,0);
+	 SetSectorDamage(56,0);
+	 SetSectorDamage(77,0);
+	 Elevator_LowerToNearest(71,32);
+	 DELAY(10);
+	 Autosave();
+	  }
+}
+ script 11 (VOID)
+ {
+	 PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,49);
+  }
+  script 12 (VOID)
+ {
+	 PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,50);
+  }
+ script 13 (void)
+{
+	Thing_SpawnNoFog(51,160,90);
+	Thing_SpawnNoFog(52,158,90);
+	Thing_SpawnNoFog(53,159,225);
+	Thing_SpawnNOFOG(54,157,135);
+}
+script 14 (VOID)
+ {
+	 IF (CheckInventory("REDCARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,55);
+	 }
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+script 15 (VOID)
+ {
+	IF (CheckInventory("F") > 0)
+	{
+      	 PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,56);
+    }
+	else
+	{
+	 PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,56);
+	 Thing_Activate(67);
+	 Thing_Activate(68);
+	 SetActorState(68,"SCRIPT1");
+	 GiveInventory("F",2);
+	}
+ }
+script 16 (VOID)
+ {
+	 ActivatorSound("KIDS/A",1.0);
+	 Print(s:"AUTORITY IS DEAD. YOU CAN PLAY IN THE KIDS GARDEN :D");
+	 SpawnSpotFacing("PACOESCUDO",75);
+	 SpawnSpotFacing("PACOACORRAZADO",73);
+	 SpawnSpotFacing("PERROPACO",76);
+	 Elevator_LowerToNearest(57,32);
+	 SetLineBlocking(72, BLOCK_NOTHING);
+	 DELAY(10);
+	 Elevator_LowerToNearest(57,32);
+  }
+script 17 (VOID)
+ {
+    ChangeFloor(59,"FLOOR1_6");
+	SpawnSpotForced("ELLAcabeza",65,450,135);
+	SetLineSpecial(600,80,19);
+  }
+ script 18 (VOID)
+ {
+	    GiveInventory("U",1);
+        Thing_Remove(450);
+		SetLineSpecial(601,0);
+  }
+script 19 (void)
+{
+   SetLineSpecial(601,80,18);
+   SetLineSpecial(600,0);
+}
+
+SCRIPT 21 (VOID)
+{
+	IF (CheckInventory("F") == 1)
+	   {
+		 SetActorProperty(0,APROP_Speed,0.0);
+		 SetActorProperty(0,APROP_JumpZ,0.0);
+		 Teleport_NoFog(0,0,69);
+		 PlaySound(0,"PA/PELEA");
+		 SetMusicVolume(0.0);
+		 GiveInventory("BLOCKWEA",1);
+		 SetWeapon("BLOCKWEA");
+		 DELAY(130);
+		 SetMusicVolume(8.0);
+		 SetMusic("HYPOMU");
+		 ACS_Execute(100,0);
+		 GiveInventory("V",1);
+		 Teleport_NoFOG(0,0,70);
+		 StopSound(0,CHAN_BODY);
+		 Thing_Remove(67);
+		 THING_REMOVE(68);
+		 TakeInventory("BLOCKWEA",1);
+		 SetActorProperty(0,APROP_Speed,1.0);
+		 SetActorProperty(0,APROP_JumpZ,8.0);
+		 SetLineSpecial(800,0);
+}
+    ELSE
+	{
+		Delay(10);
+	}
+}
+
+script 22 (VOID)
+ {
+	 IF (CheckInventory("YELLOWCARD") == 0)
+    {PLAYSOUND(0,"CASA/PUERTAc");
+	 DELAY(20);
+	 }
+	 ELSE
+		{
+		SetLineSpecial(863,0);
+		SetMusic("NOMUSIC");
+		GiveInventory("W",1);
+		Thing_Destroy(0,1);
+		FadeTo(0,0,0,1.0,0.0);
+		ActivatorSound("grunt/relax",1.0);
+		Delay(30);
+		FadeTo(0,0,0,0.0,4.0);
+		CancelFade();
+		ACS_Execute(25,0);
+		SpawnSpotFacingForced("MESACOL",78,79);
+		SpawnSpotFacingForced("ELLAWATCH",80,0);
+		SetActorProperty(0,APROP_Speed,0.2);
+		SetActorProperty(0,APROP_JumpZ,0.0);
+		SetSectorDamage(7,1);
+		SetSectorDamage(49,1);
+		SetSectorDamage(56,1);
+		SetSectorDamage(77,1);
+		Delay(30);
+		Teleport_NoFog(0,0,7);
+		SetMusic("intrus");
+		SetMusicVolume(0.4);
+		SetLineSpecial(860,0,0);
+		TERMINATE;
+		}
+
+  }
+
+script 23 (VOID)
+ {
+	 IF (CheckInventory("U") + CheckInventory("V") == 2)
+    {
+		DELAY(70);
+		GiveInventory("LLAVEAMAESP",1);
+		DELAY(20);
+		SetWeapon("LLAVEAMAESP");
+		TERMINATE;
+	 }
+	 ELSE
+		{
+		DELAY(10);
+		}
+     DELAY(10);
+	 RESTART;
+  }
+
+ script 25 (void)
+ {
+	 FadeTo(255,255,255,1.0,3.0);
+	 delay(100);
+	 FadeTo(255,255,255,1.0,3.0);
+	 CancelFade();
+	 delay(1);
+	 restart;
+ }
+
+ script 100 (void)
+ {
+	 if (GetLevelInfo(LEVELINFO_KILLED_MONSTERS) > 99)
+	 {
+		 SetMusicVolume(0.7);
+		 delay(800);
+		 SetMusicVolume(0.6);
+		 delay(800);
+		 SetMusicVolume(0.5);
+		 delay(800);
+		 SetMusicVolume(0.4);
+		 delay(800);
+		 SetMusicVolume(0.3);
+		 delay(800);
+		 SetMusicVolume(0.2);
+		 delay(800);
+		 SetMusicVolume(0.1);
+		 delay(800);
+		 SetMusicVolume(0.0);
+		 delay(2000);
+		 setmusic("d_dm2int");
+		 SetMusicVolume(0.1);
+		 delay(800);
+		 SetMusicVolume(0.2);
+		 delay(800);
+		 SetMusicVolume(0.3);
+		 delay(800);
+		 SetMusicVolume(0.4);
+		 delay(800);
+		 SetMusicVolume(0.5);
+		 delay(800);
+		 SetMusicVolume(0.6);
+		 delay(800);
+		 SetMusicVolume(0.7);
+		 terminate;
+	 }
+	 else
+    {
+		delay(10);
+		restart;
+	}
+ }

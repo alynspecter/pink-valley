@@ -1,0 +1,43 @@
+#include "zcommon.acs"
+
+script "HI" ENTER
+ {
+	ChangeSky("sky1","sky1");
+	takeinventory("isplaying",1);
+	SetMusic ("d_dm2int");
+	SetActorProperty(0, APROP_Speed, 0.30);
+	SetActorProperty(0, APROP_JumpZ, 0);
+ }
+script 1 (void)
+{
+ GiveInventory("TRAUMA",1);
+}
+script 2 (void)
+{
+ SetMusic("NOMUSIC");
+ SetActorProperty(0, APROP_Speed, 0.10);
+}
+script 3 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+ IF (A >= 1)
+    {
+		DELAY(90);
+		GiveInventory("BLOCKWEA",1);
+		SETWEAPON("BLOCKWEA");
+		DELAY(200);
+		TAKEInventory("TRAUMA",1);
+        delay(90);
+        Exit_Normal(0);
+    }
+}
+
+script 4 (void)
+{
+	ChangeSky("sky1","sky1");
+}
+
+script 5 (void)
+{
+	ChangeSky("blanco","blanco");
+}

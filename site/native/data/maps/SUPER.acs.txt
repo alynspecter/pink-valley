@@ -1,0 +1,403 @@
+#include "zcommon.acs"
+
+script 1 ENTER
+{
+  SetActorProperty(0, APROP_JumpZ, 8.5);
+  ChangeSky("RSKY1","RSKY1");
+  TakeInventory("U",1);
+  TakeInventory("V",1);
+  TakeInventory("L",10);
+  setmusic("pobreest");
+  spawnspot("granade",800);
+  Thing_Deactivate(350);
+  ACS_Execute(10,0);
+  Thing_Deactivate(14);
+  DELAY(20);
+  SetActorState(850,"SEE2");
+}
+
+SCRIPT 2 (VOID)
+{
+	SpawnSpot("PACOACORRAZADOM",17,19,90);
+	Thing_SetSpecial(19,229,0,18,0);
+	Thing_Destroy(17);
+}
+
+SCRIPT 3 (VOID)
+{
+   PlaySound(20,"BEBE/BEBE",CHAN_BODY,1.0);
+}
+
+SCRIPT 4 (VOID)
+{
+	SpawnSpotFacingForced("PACOACORRAZADO",21,24);
+	SpawnSpotFacingForced("PACA",22,24);
+	Thing_SetSpecial(24,229,0,25,0);
+}
+
+SCRIPT 5 (VOID)
+{
+	SpawnSpotFacingForced("PACOACORRAZADOM",23,24);
+	Thing_SetSpecial(24,229,0,26,0);
+}
+
+SCRIPT 6 (VOID)
+{
+	SpawnSpotFacingForced("PACOACORRAZADOM",509,511);
+	SpawnSpotFacingForced("PACOACORRAZADO",510,512);
+	Thing_SetSpecial(511,229,0,26,0);
+	Thing_SetSpecial(512,229,0,26,0);
+}
+
+SCRIPT 7 (VOID)
+{
+	SpawnSpotFacingForced("PACOESCUDO",514,0);
+	SpawnSpotFacingForced("PACOACORRAZADO",513,0);
+	SpawnSpotFacingForced("PACOACORRAZADOM",515,0);
+	SetLineSpecial(612,0);
+}
+
+SCRIPT 10 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+  if (A > 100)
+  {
+  SetLineSpecial(609,80,11);
+  SetLineSpecial(600,0);
+  Thing_Deactivate(27);
+  TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  RESTART;
+}
+
+SCRIPT 11 (VOID)
+{
+  SpawnSpot("PERSONASR",506,1000,0);
+  DELAY(10);
+  SetLineSpecial(609,0);
+  ACS_Execute(21,0);
+}
+script 12 (void) {
+	PlaySound(24,"ELL/CABEZA",CHAN_BODY,2.0,FALSE,ATTN_NORM);
+	DELAY(10);
+	PlaySound(24,"ELL/CABEZA",CHAN_5,2.0,FALSE,ATTN_NORM);
+	DELAY(10);
+	RESTART;
+}
+script 20 (void)
+{
+  SetLineTexture(15,SIDE_FRONT,TEXTURE_MIDDLE,"-");
+  SetLineTexture(15,SIDE_BACK,TEXTURE_MIDDLE,"-");
+  SetLineBlocking(15,BLOCK_NOTHING);
+}
+
+SCRIPT 21 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+  if (A >= 130)
+  {
+    Thing_Activate(14);
+	ACS_Execute(12,0);
+	terminate;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  RESTART;
+}
+
+SCRIPT 22 (VOID)
+{
+ INT A = GetLevelInfo (LEVELINFO_KILLED_MONSTERS);
+
+  if (A > 130)
+  {
+    SPAWNSPOTFORCED("PELUCHECONEJO",450,451,0);
+	Thing_remove(1000);
+	SetLineTexture(602,SIDE_BACK,TEXTURE_BOTTOM,"SUP_JU1");
+	DELAY(20);
+	ACS_Terminate(12,0);
+	Thing_Deactivate(14);
+	SetLineSpecial(601,0);
+	SetLineSpecial(607,80,25);
+	terminate;
+  }
+  else
+  {
+    DELAY(1);
+  }
+}
+
+SCRIPT 23 (VOID)
+{
+fadeto(0, 0, 0, 1.0, 2.0);
+DELAY(10);
+SetMusicVolume(0.7);
+DELAY(10);
+SetActorProperty(0, APROP_Speed, 0.0);
+SetActorProperty(0, APROP_JumpZ, 0.0);
+SetMusicVolume(0.5);
+DELAY(10);
+SetMusicVolume(0.2);
+DELAY(10);
+SetMusicVolume(0.0);
+DELAY(60);
+Teleport_NoFog(0,270,605);
+DELAY(300);
+FadeTo(0, 0, 0, 1.0, 3.0);
+CancelFade();
+SetActorProperty(0, APROP_Speed, 0.80);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+SetLineBlocking(606,BLOCK_EVERYTHING);
+}
+
+SCRIPT 24 (VOID)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,603);
+SetMusicVolume(1.0);
+}
+SCRIPT 25 (VOID)
+{
+Thing_Remove(21);
+Thing_Remove(22);
+Thing_Remove(23);
+Thing_Remove(509);
+Thing_Remove(510);
+DELAY(10);
+SetActorProperty(0, APROP_Speed, 0.20);
+SetActorProperty(0, APROP_JumpZ, 0.0);
+SetLineSpecial(607,0);
+DELAY(30);
+ActivatorSound("MATRI/STA",0.2);
+DELAY(10);
+ActivatorSound("MATRI/STA",0.3);
+DELAY(10);
+ActivatorSound("MATRI/STA",0.5);
+DELAY(10);
+ActivatorSound("MATRI/STA",1.0);
+DELAY(10);
+ActivatorSound("MATRI/STA",1.5);
+DELAY(10);
+ActivatorSound("MATRI/STA",2.0);
+DELAY(10);
+StopSound(0,CHAN_AUTO);
+SetMusic("NOMUSIC");
+SetMusicVolume(1.0);
+FadeTo(255, 0, 128, 1.0, 0.0);
+SetHudSize(640,480,0);
+Thing_Destroy(0,false);
+SetLineTexture(602,SIDE_BACK,TEXTURE_BOTTOM,"SUP_JU2");
+delay(3);
+FadeTo(0, 0, 0, 1.0, 0.0);
+delay(30);
+FadeTo(0, 0, 0, 1.0, 3.0);
+CancelFade();
+setmusic("tristewe");
+SetActorProperty(0, APROP_Speed, 0.80);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+SPAWNSPOT("ELLAWATCH",516,801);
+Thing_Remove(517);
+SetLineBlocking(606,BLOCK_EVERYTHING);
+SetLineSpecial(613,80,26);
+}
+
+script 26 (void)
+{
+  SetLineSpecial(613,0);
+  SetLineSpecial(614,80,27);
+  spawnspot("perropacoS",519,521);
+  Thing_SetSpecial(521,229,0,520,0);
+  Floor_LowerToNearest(606,30);
+}
+
+script 27 (void)
+{
+	Thing_Remove (801);
+	Thing_Remove (451);
+}
+
+script 28 (void)
+{
+	Thing_Remove (521);
+	Thing_Remove (508);
+	GiveInventory("L",1);
+	SpawnSpotForced("cuchillo",901,0,0);
+	SetLineSpecial(200,0);
+	SetLineSpecial(620,80,30);
+	SetLineSpecial(600,80,31);
+	ACS_Execute(29,0);
+	SetMusicVolume(0.7);
+    DELAY(20);
+    SetMusicVolume(0.5);
+    DELAY(20);
+    SetMusicVolume(0.2);
+    DELAY(20);
+    SetMusicVolume(0.0);
+}
+
+script 29 (void)
+{
+  INT A = CheckInventory("L");
+  INT B = CheckInventory("V");
+  INT C = CheckInventory("R");
+
+  if (A + B + C == 2)
+  {
+	  Floor_RAISEToNearest(606,30);
+	  SetLineSpecial(609,80,38);
+	  TERMINATE;
+  }
+   if (A + B + C == 3)
+   {
+	 SetLineSpecial(621,0);
+	 SetLineSpecial(609,80,32);
+	  TERMINATE;
+   }
+   else
+   {
+   DELAY(10);
+   RESTART;
+   }
+}
+
+script 30 (void)
+{
+	SetLineSpecial(620,0);
+	GiveInventory("R",2);
+}
+
+script 31 (void)
+{
+	SetLineSpecial(600,0);
+	GiveInventory("v",1);
+}
+
+SCRIPT 32 (VOID)
+{
+  SpawnSpotFacingFORCED("PACOESCUDO",902,851);
+  SpawnSpotFacingFORCED("OPRESIVESC",903,850);
+  SpawnSpotFacingFORCED("PACA",904,851);
+  SetLineSpecial(609,0);
+  Thing_Deactivate(851);
+  Thing_Deactivate(850);
+  SetLineSpecial(200,80,33);
+}
+
+SCRIPT 33 (VOID)
+{
+  SetLineSpecial(200,0);
+  SetLineSpecial(665,0);
+  SetMusic("MRF");
+  SetMusicVolume(1.0);
+  Floor_RAISEToNearest(606,30);
+  Thing_Activate(851);
+  Thing_Activate(850);
+  ACS_Execute(40,0);
+}
+
+SCRIPT 34 (VOID)
+{
+	INT A = ThingCountName("OPRESIVpaco",0);
+
+	IF (A  == 0)
+	{
+		SetMusic("FMR");
+		LocalAmbientSound("OPRV/L",3.0);
+		DELAY(20);
+		ACS_Execute(35,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		restart;
+	}
+}
+
+SCRIPT 35 (VOID)
+{
+	INT A = ThingCountName("OPRESIV",0);
+	INT B = ThingCountName("OPRESIVMITAD",0);
+
+	IF (A + B == 0)
+	{
+		SetMusic("NOMUSIC");
+		Floor_LowerToNearest(690,30);
+		SetLineSpecial(600,8,1,16,0,70,35);
+		SetLineBlocking(691,BLOCK_NOTHING);
+		Thing_Destroy(0,false);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		restart;
+	}
+}
+
+script 36 (void)
+{
+	Exit_Normal(0);
+}
+
+script 37 (void)
+{
+	SetActorProperty(0, APROP_Speed, 0.0);
+	SetActorProperty(0, APROP_JumpZ, 0);
+    FadeTo(255, 255, 255, 1.0, 1.0);
+	SetGlobalFogParameter (FOGP_DENSITY, 100);
+    SetGlobalFogParameter (FOGP_OUTSIDEDENSITY, 75);
+    Sector_SetFade(635, 100, 100, 100);
+	delay(40);
+	TakeInventory("isplaying",1);
+delay(110);
+Teleport_NoFog(80,0,697);
+FadeTo(255, 255,255, 0.0, 3.0);
+CancelFade();
+Thing_Activate(350);
+ClearInventory();
+DELAY(80);
+SetActorProperty(0, APROP_Speed, 0.60);
+GiveInventory("PIBTAR",1);
+}
+
+SCRIPT 38 (VOID)
+{
+  SpawnSpotFacingFORCED("PACOESCUDO",905,851);
+  SpawnSpotFacingFORCED("OPRESIVESC",906,850);
+  SpawnSpotFacingFORCED("PACA",907,851);
+  SetLineSpecial(609,0);
+  Thing_Deactivate(851);
+  Thing_Deactivate(850);
+  SetLineSpecial(665,80,33);
+}
+SCRIPT 39 (VOID)
+{
+	Thing_Remove(850);
+}
+
+SCRIPT 40 (VOID)
+{
+	INT A = ThingCountName("OPRESIVESC",0);
+
+	IF (A == 0)
+	{
+		DELAY(20);
+		ACS_Execute(34,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		restart;
+	}
+}

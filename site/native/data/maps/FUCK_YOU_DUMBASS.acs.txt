@@ -1,0 +1,519 @@
+#include "zcommon.acs"
+
+script 1 ENTER
+{
+    ChangeSky("RSKY1","RSKY1");
+	Thing_Deactivate(73);
+	Thing_Deactivate(82);
+	setmusic("amsie");
+	SetActorState(87,"script1");
+	spawnspot("peatoncorrocion",34,0,0);
+	spawnspot("UNIDOS",29,0,0);
+	spawnspot("LANZADIENTES",94,0,0);
+	THING_DESTROY(26,true);
+	TAKEINVENTORY("L",10);
+	TAKEINVENTORY("U",10);
+	TAKEINVENTORY("V",10);
+	TAKEINVENTORY("R",10);
+	TAKEINVENTORY("F",10);
+	SetLineBlocking(72, BLOCK_PLAYERS);
+	SetActorProperty(0, APROP_Speed, 0.70);
+    SetActorProperty(0, APROP_JumpZ, 0.0);
+}
+
+script 2 (void)
+{
+  SetActorProperty(0, APROP_Speed, 0.0);
+  Floor_LowerInstant(28,0,8);
+  delay(30);
+  FadeTo(0,0,0,1.0,0.0);
+  Thing_Remove(32);
+  delay(30);
+  Teleport_NoFog(0,0,31);
+  FadeTo(0,0,0,1.0,1.0);
+  Floor_LowerInstant(30,0,8);
+  CancelFade();
+  	SetActorProperty(0, APROP_Speed, 0.70);
+    SetActorProperty(0, APROP_JumpZ, 8.0);
+	SetLineBlocking(130,BLOCK_NOTHING);
+	Autosave();
+}
+
+script 3 (void)
+{
+	SpawnSpotFacing("odioTU",36,600);
+	SetLineSpecial(37,0);
+	ACS_Execute(4,0);
+}
+
+SCRIPT 4 (VOID)
+{
+	INT A = ThingCountName("ODIOTU",600);
+
+	IF (A < 1)
+	{
+		Floor_LowerInstant(38,0,8);
+		DELAY(20);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+script 5 (void)
+{
+	SetMusicVolume(0.9);
+	delay(40);
+	SetMusicVolume(0.8);
+	delay(40);
+	SetMusicVolume(0.7);
+	delay(40);
+	SetMusicVolume(0.6);
+	delay(40);
+	SetMusicVolume(0.5);
+	delay(40);
+	SetMusicVolume(0.4);
+	delay(40);
+	SetMusicVolume(0.3);
+	delay(40);
+	SetMusicVolume(0.2);
+	delay(40);
+	SetMusicVolume(0.1);
+	delay(40);
+	SetMusicVolume(0.0);
+	delay(70);
+	SetMusicVolume(1.0);
+	SETMUSIC("VENESTAC");
+}
+
+SCRIPT 6 (void)
+{
+	Floor_LowerByValue(65,10,70);
+	Ceiling_LowerByValue(65,10,70);
+		Floor_LowerByValue(68,10,120);
+	Ceiling_LowerByValue(68,10,120);
+	SpawnSpotFacing("ODIO",132,0);
+	SpawnSpotFacing("ODIO",133,0);
+}
+
+script 7 (VOID)
+ {
+	 IF (CheckInventory("REDCARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,45);
+	 }
+	 ELSE
+		{
+		print(s:"YOU NEED A RED KEY");
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+
+SCRIPT 8 (VOID)
+{
+	SETMUSIC("MRBEVERY");
+}
+
+SCRIPT 9 (VOID)
+{
+	Thing_Destroy(0,FALSE,71);
+	Thing_Destroy(0,FALSE,7);
+	Thing_Destroy(0,FALSE,9);
+	Thing_Destroy(0,FALSE,10);
+	Thing_Destroy(0,FALSE,12);
+}
+
+SCRIPT 10 (void)
+{
+	Thing_Activate(73);
+	Thing_Activate(82);
+	Floor_RaiseToHighest(79,50);
+	Thing_Hate(80,73,3);
+	Thing_Hate(81,82,3);
+	ACS_Execute(13,0);
+	ACS_Execute(100,0);
+}
+
+script 11 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(0,0,78);
+
+  }
+
+SCRIPT 12 (VOID)
+{
+	Floor_LowerInstant(79,0,40);
+}
+
+SCRIPT 13 (VOID)
+{
+	INT A = ThingCountName("ODIO",80);
+	INT B = ThingCountName("ODIOM",80);
+	INT C = ThingCountName("PEATON",73);
+	INT D = ThingCountName("PEATONM",73);
+
+	IF (A + B + C +D == 0)
+	{
+		Floor_LowerByValue(77,10,70);
+	    Ceiling_LowerByValue(77,10,70);
+		DELAY(20);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+script 14 (VOID)
+ {
+	    ActivatorSound("CASA/PUERTAC",100);
+  }
+
+SCRIPT 15 (VOID)
+{
+	INT A = ThingCountNAME("ODIO",81);
+	INT B = ThingCountName("ODIOM",81);
+	INT C = ThingCountName("PEATON",82);
+	INT D = ThingCountName("PEATONM",82);
+	INT E = ThingCountNAME("ODIO",250);
+	INT F = ThingCountName("ODIOM",250);
+
+	IF (A + B + C + D + E + F == 0)
+	{
+		Floor_LowerByValue(86,10,70);
+	    Ceiling_LowerByValue(86,10,70);
+		DELAY(20);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+SCRIPT 16 (void)
+{
+	Floor_LowerByValue(84,10,110);
+	Ceiling_LowerByValue(84,10,110);
+	Floor_LowerByValue(75,10,110);
+	Ceiling_LowerByValue(75,10,110);
+	SpawnSpotFacing("ODIOTU",88,0);
+	SpawnSpotFacing("ODIO",89,0);
+	SpawnSpotFacing("ODIOM",90,0);
+}
+
+SCRIPT 17 (void)
+{
+		Floor_RAISEByValue(68,30,120);
+	Ceiling_RAISEByValue(68,30,120);
+	FadeTo(255,255,255,1.0,0.5);
+	delay(20);
+	FadeTo(255,255,255,1.0,0.5);
+	CancelFade();
+	SpawnSpotFacingForced("ODIOTU",99,500);
+	SpawnSpotFacingForced("ODIOM",100,500);
+	SpawnSpotFacingForced("ODIO",101,500);
+	SetLineBlocking(102,BLOCK_NOTHING);
+	ACS_Execute(20,0);
+}
+
+SCRIPT 18 (VOID)
+{
+	Teleport_Line(93,21,0);
+	SpawnSpotForced("SuperShotgun",700,0,0);
+}
+
+SCRIPT 19 (VOID)
+{
+	DELAY(40);
+	Teleport_NoFog(96,0,0);
+}
+
+script 20 (void)
+{
+	INT A = ThingCountNAME("ODIO",500);
+	INT B = ThingCountNAME("ODIOM",500);
+	INT C = ThingCountNAME("ODIOTU",500);
+
+	if (A + B + C == 0)
+	{
+		Floor_LowerToLowest(98,20);
+		DELAY(10);
+		TERMINATE;
+	}
+	else
+	{
+       DELAY(10);
+	   RESTART;
+	}
+}
+
+SCRIPT 21 (VOID)
+{
+	SpawnSpotFacingForced("OPRESIV",103,0);
+	SpawnSpotFacingForced("ODIO",104,0);
+	SpawnSpotFacingForced("ODIOM",105,0);
+    SetLineSpecial(107,80,22,0);
+	Floor_LOWERInstant(79,0,40);
+	SetLineSpecial(651,80,101,0);
+	SetLineSpecial(134,0,0);
+}
+
+SCRIPT 22 (VOID)
+{
+	Floor_RaiseInstant(106,0,10);
+	SpawnSpotFacing("BIPEDO",109,501);
+	SpawnSpotFacing("BIPEDOX",110,501);
+	SpawnSpotFacing("ODIO",125,501);
+	SpawnSpotFacing("POSTECO",126,501);
+}
+
+script 23 (VOID)
+ {
+	 IF (CheckInventory("REDcard") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(112,0,0);
+	 }
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+
+script 24 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(111,0,0);
+  }
+
+script 25 (VOID)
+ {
+	 IF (CheckInventory("REDcard") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(113,0,0);
+	 }
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+
+script 26 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(114,0,0);
+  }
+
+script 27 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(116,0,0);
+  }
+
+  script 28 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(115,0,0);
+  }
+
+script 29 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(118,0,0);
+  }
+
+script 30 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(117,0,0);
+  }
+
+ script 31 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(120,0,0);
+  }
+
+ script 32 (VOID)
+ {
+     PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(119,0,0);
+  }
+
+script 33 (VOID)
+ {
+	 IF (CheckInventory("YELLOWCARD") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(121,0,0);
+	 TakeInventory("YELLOWCARD",1);
+	 }
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+
+ SCRIPT 34 (VOID)
+ {
+	FadeTo(0,0,0,1.0,1.0);
+	delay(200);
+	SetLineSpecial(131,0);
+	FadeTo(0,0,0,1.0,0.5);
+	CancelFade();
+	Teleport_NoFog(122,90,0);
+	SetActorProperty(0, APROP_Speed, 0.0);
+    SetActorProperty(0, APROP_JumpZ, 0.0);
+	Thing_Destroy(501,1,0);
+	DELAY(60);
+	ActivatorSound("BOSS/MONSEE",1.0);
+	DELAY(300);
+	SETMUSIC("ELDMONON");
+	SetMusicVolume(1.0);
+	StopSound(0,CHAN_BODY);
+	FadeTo(0,0,0,1.0,0.0);
+	Teleport_NoFog(123,90,0);
+	SpawnSpot("MONONOCORROCION",124,666);
+	DELAY(200);
+	GiveActorInventory(666,"POOPIKEY",1);
+	FadeTo(0,0,0,1.0,0.5);
+	CancelFade();
+	ACS_Execute(102,0);
+	SetActorProperty(0, APROP_Speed, 0.70);
+    SetActorProperty(0, APROP_JumpZ, 8.0);
+ }
+
+ script 35 (void)
+ {
+	 SetMusicVolume(0.0);
+	 setmusic("nomusic");
+	 SetLineSpecial(127,0);
+	 ACS_Execute(37,0);
+ }
+
+ script 36 (VOID)
+ {
+	 IF (CheckInventory("bluecard") > 0)
+    {PLAYSOUND(0,"CASA/PUERTA");
+	 DELAY(20);
+	 Teleport_NoFog(129,0,0);
+	 setmusic("nomusic");
+	 }
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+  }
+
+ script 37 (void)
+ {
+     SetMusicVolume(0.1);
+	 delay(50);
+	 SetMusicVolume(0.3);
+	 delay(50);
+     SetMusicVolume(0.5);
+	 delay(50);
+	 SetMusicVolume(0.7);
+	 delay(50);
+	 SetMusicVolume(0.8);
+	 delay(50);
+	 SetMusic("11RB");
+ }
+
+
+ script 38 (VOID)
+ {
+	 IF (CheckInventory("bluecard") + CheckInventory("CAJALLAVEB")  > 0)
+    {
+       SpawnSpotFacing("CUADRUPEDO",108,501);
+	   SetLineSpecial(650,0);
+	 }
+	 ELSE
+		{
+	    delay(10);
+		restart;
+		}
+
+  }
+script 39 (void)
+{
+	SetLineSpecial(650,80,38,0);
+}
+
+ script 100 (VOID)
+ {
+	 int B = ThingCountName("peaton",82);
+	 int A = ThingCountName("peatonm",82);
+
+	 if (A + B < 1)
+	 {
+		Thing_Hate(81,0,0);
+		TERMINATE;
+	 }
+	 else
+	 {
+		 DELAY(1);
+		 RESTART;
+	 }
+ }
+
+  script 101 (void)
+ {
+	 SetLineSpecial(651,0);
+	 Floor_RaiseToLowestCeiling(38,50);
+	 SetMusicVolume(0.9);
+	 delay(100);
+     SetMusicVolume(0.8);
+	 delay(100);
+	 SetMusicVolume(0.7);
+	 delay(100);
+     SetMusicVolume(0.6);
+	 delay(100);
+	 SetMusicVolume(0.5);
+	 delay(100);
+	 SetMusicVolume(0.4);
+	 delay(100);
+	 SetMusicVolume(0.3);
+	 delay(100);
+	 SetMusicVolume(0.2);
+	 delay(100);
+	 SetMusicVolume(0.1);
+ }
+
+ script 102 (void)
+ {
+	 if (ThingCountName("mononocorrocion",0) == 0)
+	 {
+		 setmusic("nomusic");
+		 terminate;
+	 }
+	 else
+	 {
+		 delay(10);
+		 restart;
+	 }
+ }

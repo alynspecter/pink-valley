@@ -1,0 +1,724 @@
+#include "zcommon.acs"
+
+script "pp" ENTER
+ {
+    ChangeSky("SKY14","SKY14");
+	ACS_Execute(95,0);
+	ACS_Execute(101,0);
+	ACS_Execute(103,0);
+	delay(20);
+	GiveInventory("blockwea",1);
+	SetWeapon("blockwea");
+    Sector_ChangeSound(72,"nomusic");
+	Sector_ChangeSound(73,"nomusic");
+	Sector_ChangeSound(78,"nomusic");
+	SetActorProperty(0, APROP_Speed, 0.09);
+	SetActorState(49,"script2");
+	SetActorState(52,"script2");
+	SetActorState(126,"FLIP");
+	SetActorState(148,"SEE2");
+	Thing_Destroy(144,1,0);
+	Sector_ChangeSound(83,"NONE");
+	Sector_ChangeSound(109,"NONE");
+	SpawnSpotFacingForced("MATRIARCAACE",70,900);
+	SpawnSpotFacingForced("lanzallamas",122,0);
+	DELAY(10);
+	SetActorState(126,"SEE2");
+    Sector_SetDamage(136,1000,15);
+	Sector_SetDamage(138,1000,15);
+	DELAY(10);
+ }
+
+script 2 (void)
+{
+   SpawnSpotFacingForced("cabezashe",66,0);
+}
+
+script 3 (void)
+{
+   SpawnSpotFacingForced("cabezashe",40,0);
+}
+
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(41,0,0);
+}
+
+script 5 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(51,0,0);
+}
+
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+
+script 8 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(500,0,0);
+ACS_Execute(104,0);
+delay(50);
+SetMusic("LOVEINTH");
+ClearInventory();
+delay(40);
+SetActorProperty(0, APROP_Speed, 0.70);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+GiveInventory("ISPLAYING",1);
+}
+
+SCRIPT 9 (VOID)
+{
+	Floor_LowerToNearest(76,500);
+}
+
+script 10 (void)
+{
+   SpawnSpotFacingForced("cabezaG",74,0);
+}
+
+script 11 (void)
+{
+   SpawnSpotFacingForced("mutilados",79,0);
+}
+
+script 12 (void)
+{
+   SpawnSpotFacingForced("bipeda",80,0);
+}
+
+script 13 (void)
+{
+   SpawnSpotFacingForced("cabezag",81,0);
+}
+
+script 14 (void)
+{
+if (CheckInventory("redcard") == 1)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(82,0,0);
+}
+else
+{
+  ActivatorSound("CASA/PUERTAC",100);
+}
+}
+
+script 15 (void)
+{
+if (CheckInventory("redcard") == 1)
+{
+PlaySound(0,"CALLE/REJAO");
+Delay(30);
+Teleport_NoFog(91,0,0);
+SpawnSpotFacingForced("MATRIARCAACE",103,900);
+DELAY(30);
+PlaySound(0,"CALLE/REJAC");
+}
+else
+{
+  ActivatorSound("CASA/PUERTAC",100);
+}
+}
+
+script 16 (void)
+{
+   SpawnSpotFacingForced("matriarca",92,0);
+   SetActorProperty(0, APROP_Speed, 0.20);
+}
+
+script 17 (void)
+{
+	SetLineSpecial(93,0);
+}
+
+SCRIPT 18 (VOID)
+{
+	Thing_Remove(900);
+	SetLineSpecial(94,0);
+}
+
+SCRIPT 19 (VOID)
+{
+  SpawnSpotFacingForced("MATRIARCAACE",95,900);
+  SetLineSpecial(98,80,24);
+}
+
+SCRIPT 20 (VOID)
+{
+  Thing_Remove(900);
+  SetLineSpecial(96,0);
+  DELAY(10);
+  SpawnSpotFacingForced("MATRIARCAACE",97,900);
+  SetLineSpecial(98,80,22,0);
+}
+
+SCRIPT 21 (VOID)
+{
+  SetLineSpecial(96,80,20,0);
+}
+
+SCRIPT 22 (VOID)
+{
+  Thing_Remove(900);
+  SetLineSpecial(98,0);
+  DELAY(10);
+  SpawnSpot("MATRIARCAACE",99,900);
+  SetLineSpecial(100,80,23,0);
+}
+
+SCRIPT 23 (VOID)
+{
+  	Thing_Remove(900);
+    Thing_Remove(101);
+    Thing_Remove(49);
+    Thing_Remove(52);
+	SetLineSpecial(100,0);
+	DELAY(10);
+	SpawnSpotFacingForced("MATRIARCAACE",102,905);
+	SpawnSpotFacingForced("STIMPACK",167,0);
+	SetLineSpecial(168,80,52);
+}
+
+SCRIPT 24 (VOID)
+{
+  Thing_Remove(900);
+}
+
+SCRIPT 25 (VOID)
+{
+	SetActorProperty(0, APROP_Speed, 0.0);
+	SetActorProperty(0, APROP_JumpZ, 0.0);
+	SetLineSpecial(106,0,0);
+	SetMusic("nomusic");
+	FadeTo(0,0,0,1.0,0.1);
+	delay(10);
+		FadeTo(0,0,0,1.0,0.1);
+	CancelFade();
+	spawnSpotFacingForced("MATRIARCA",175,111);
+	Thing_Stop(111);
+	delay(15);
+	FadeTo(0,0,0,1.0,0.1);
+	delay(10);
+	Thing_Remove(111);
+	delay(100);
+	ActivatorSound("matri/sta",1.0);
+	delay(50);
+	SpawnSpotFacingForced("matriarca",110,0);
+	FadeTo(0,0,0,1.0,0.1);
+	CancelFade();
+	SetActorProperty(0, APROP_Speed, 0.70);
+	SetActorProperty(0, APROP_JumpZ, 8.0);
+	ACS_Execute(42,0);
+}
+
+script 26 (void)
+{
+	Floor_RaiseByValue(107,500,72);
+	SetLineSpecial(108,0);
+}
+
+script 27 (void)
+{
+	   SpawnSpotFacingForced("mutilados",112,0);
+	   SetLineSpecial(114,80,28,0);
+}
+
+script 28 (void)
+{
+	   SpawnSpotFacingForced("cabezag",113,0);
+	    SetLineSpecial(114,0);
+}
+
+
+script 29 (void)
+{
+	   SpawnSpotFacingForced("cabezag",115,0);
+}
+
+script 30 (void)
+{
+	Sector_ChangeFlags(116,1,0);
+	Thing_Destroy(0,1,116);
+}
+
+script 31 (void)
+{
+	   SpawnSpotFacingForced("cabezag",118,0);
+}
+
+script 32 (void)
+{
+	   SpawnSpotFacingForced("mutilados",120,0);
+	   SpawnSpotFacingForced("bigdes",121,0);
+}
+
+SCRIPT 33 (VOID)
+{
+	IF (CheckInventory("POOPIKEY") == 2)
+	{
+		PlaySound(0,"CALLE/REJAO");
+        Delay(30);
+        Teleport_NoFog(143,0,0);
+        DELAY(30);
+        PlaySound(0,"CALLE/REJAC");
+		THING_REMOVE(153);
+	}
+	else
+	{
+	ActivatorSound("CASA/PUERTAC",100);
+	PRINT(s:"NEED 2 KEYS");
+	}
+}
+
+SCRIPT 34 (VOID)
+{
+		FadeTo(0,0,0,1.0,1.0);
+		DELAY(50);
+		Teleport_NoFog(152,270,0);
+		FadeTo(0,0,0,1.0,1.0);
+		CancelFade();
+		SetActorProperty(0, APROP_Speed, 0.70);
+	    SetActorProperty(0, APROP_JumpZ, 8.0);
+		TakeInventory("poopikey",2);
+delay(100);
+SetMusic("LOVEINTH");
+
+}
+
+script 36 (void)
+{
+	ACS_Execute(37,0);
+	SetLineSpecial(137,0,0);
+	delay(600);
+	Floor_RaiseByValue(127,7,40);
+	Floor_RaiseByValue(130,7,40);
+	Floor_RaiseByValue(131,7,40);
+	Floor_RaiseByValue(850,7,40);
+	Floor_RaiseByValue(132,7,40);
+	Floor_RaiseByValue(133,7,40);
+	delay(600);
+	Floor_RaiseByValue(128,7,40);
+	delay(600);
+	Floor_RaiseByValue(129,7,40);
+	Floor_RaiseByValue(135,7,40);
+	Floor_RaiseByValue(851,7,40);
+	Floor_RaiseByValue(852,7,40);
+	delay(600);
+	Floor_RaiseByValue(130,7,40);
+	Floor_RaiseByValue(131,7,40);
+	Floor_RaiseByValue(132,7,40);
+	delay(600);
+	Floor_RaiseByValue(127,7,40);
+	Floor_RaiseByValue(128,7,40);
+	Floor_RaiseByValue(133,7,40);
+	Floor_RaiseByValue(134,7,40);
+	Floor_RaiseByValue(129,7,40);
+	Floor_RaiseByValue(850,7,40);
+	Floor_RaiseByValue(851,7,40);
+	Floor_RaiseByValue(852,7,40);
+	delay(450);
+	Floor_RaiseByValue(135,7,120);
+    delay(600);
+	ACS_Terminate(37,0);
+	ACS_Execute(38,0);
+	Floor_RaiseByValue(127,7,80);
+	delay(600);
+	Floor_RaiseByValue(127,7,40);
+	Floor_RaiseByValue(128,7,40);
+	Floor_RaiseByValue(130,7,40);
+	Floor_RaiseByValue(132,7,40);
+	Floor_RaiseByValue(133,7,40);
+	Floor_RaiseByValue(134,7,40);
+	Floor_RaiseByValue(135,7,40);
+    delay(350);
+	ACS_Terminate(38,0);
+	Floor_RaiseByValue(127,7,40);
+	Floor_RaiseByValue(128,7,120);
+	Floor_RaiseByValue(129,7,160);
+	Floor_RaiseByValue(130,7,120);
+	Floor_RaiseByValue(131,7,160);
+	Floor_RaiseByValue(132,7,120);
+	Floor_RaiseByValue(133,7,120);
+	Floor_RaiseByValue(134,7,120);
+	Floor_RaiseByValue(135,7,40);
+	ACS_Execute(40,0);
+}
+
+script 37 (void)
+{
+	delay(20);
+	SpawnSpotFacingForced("mutilados",800,0);
+	delay(20);
+	SpawnSpotFacingForced("mutilados",804,0);
+	delay(20);
+	SpawnSpotFacingForced("mutilados",805,0);
+	delay(200);
+	SpawnSpotFacingForced("cabezashe",801,0);
+	DELAY(100);
+	restart;
+}
+
+script 38 (void)
+{
+	delay(400);
+	SpawnSpotFacingForced("cabezashe",801,0);
+	DELAY(60);
+	SpawnSpotFacingForced("cabezashe",802,0);
+	delay(60);
+	spawnSpotFacingForced("cabezaSHE",803,0);
+	RESTART;
+}
+
+SCRIPT 39 (VOID)
+{
+	SetLineBlocking(139,BLOCK_NOTHING);
+	SetLineTexture(139,SIDE_FRONT,TEXTURE_MIDDLE,"-");
+	SetLineTexture(139,SIDE_BACK,TEXTURE_MIDDLE,"-");
+	SpawnSpotForced("lanzaf",151,0,0);
+	SpawnSpotForced("BIG",150,0,0);
+	SpawnSpotForced("flagelo",170,0,0);
+	SetLineSpecial(171,80,34 );
+	delay(300);
+	Floor_LowerToNearest(149,1);
+}
+
+script 40 (void)
+{
+	Sector_SetDamage(136,0,0);
+	Sector_SetDamage(138,0,0);
+	Floor_RaiseByValue(136,200,2050);
+}
+
+SCRIPT 42 (VOID)
+{
+	INT A = ThingCountName("MATRIARCA",0);
+
+	IF (A < 1)
+	{
+		FadeTo(0,0,0,1.0,8.0);
+		DELAY(650);
+		Exit_Normal(0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+script 43 (void) {
+	SpawnSpotFacingForced("MATRIARCAACE",172,901);
+	SetLineSpecial(173,80,44);
+}
+
+script 44 (void) {
+ Thing_Remove(901);
+}
+
+script 50 (void)
+{
+	IF (CheckInventory("FRIDABALL") >> 1)
+	{
+		TakeInventory("FRIDABALL",4);
+		DELAY(10);
+		GiveInventory("FRIDABALL",1);
+		TERMINATE;
+	}
+	    else
+	{
+		DELAY(10);
+		TERMINATE;
+	}
+}
+
+script 51 (void)
+{
+  Thing_Remove(905);
+  SetLineSpecial(166,0);
+}
+
+script 52 (void)
+{
+  SetLineSpecial(166,80,51);
+  SetLineSpecial(168,0);
+}
+
+SCRIPT 90 (VOID)
+{
+   if (CheckInventory("mononodesnutrido") + CheckInventory("MONONOFULL") >> 0)
+	{
+     FADETO(700,40,80,1.0,4.0);
+	SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SetMusic("NOMUSIC");
+   DELAY(200);
+   SetMusic("LOVEINTH");
+   THING_REMOVE(999);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.7);
+   DELAY(10);
+   SetMusicVolume(1.0);
+   SetActorProperty(0, APROP_Speed, 0.0);
+   SetActorProperty(0, APROP_JumpZ, 0.0);
+      DELAY(100);
+     FADETO(1,1,1,1,1);
+     CANCELFADE();
+     Teleport_NoFog(164,0,0);
+	 DELAY(100);
+	      SetActorProperty(0, APROP_Speed, 0.70);
+     SetActorProperty(0, APROP_JumpZ, 8.0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+SCRIPT 91 (VOID)
+{
+	INT A = ThingCountName("MONONOCORROCION",0);
+
+	IF (A < 1)
+	{
+		SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SetMusic("NOMUSIC");
+   DELAY(200);
+   SetMusic("VIENTOB");
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.7);
+   DELAY(10);
+   SetMusicVolume(1.0);
+   DELAY(400);
+   ACS_Execute(90,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		RESTART;
+	}
+}
+
+script 92 (void)
+{
+FADETO(700,40,80,1.0,4.0);
+	SetMusicVolume(0.8);
+	delay(10);
+	SetActorProperty(0, APROP_Speed, 0);
+SetActorProperty(0, APROP_JumpZ, 0);
+    SetMusicVolume(0.5);
+	delay(10);
+	SetMusicVolume(0.2);
+	delay(10);
+	SetMusicVolume(0.0);
+	delay(50);
+	SetMusic("ELDMONON");
+	SetMusicVolume(0.8);
+DELAY(400);
+FADETO(1,1,1,1,1);
+CANCELFADE();
+SetActorProperty(0, APROP_Speed, 0.70);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+Teleport_NoFog(159,0,0);
+SetLineSpecial(161,0);
+ACS_Execute(91,0);
+}
+
+SCRIPT 93 (VOID)
+{
+   if (CheckInventory("mononodesnutrido") + CheckInventory("MONONOFULL") >> 0)
+	{
+      SpawnSpotForced("MONONO",160,999,0);
+	  THING_REMOVE(162);
+	  SpawnSpotForced("MONONOHUEVO",163,0,0);
+	  SetLineSpecial(161,80,92,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+		TERMINATE;
+	}
+}
+
+script 94 (void)
+{
+FADETO(700,40,80,1.0,4.0);
+	SetMusicVolume(0.8);
+	delay(10);
+	SetActorProperty(0, APROP_Speed, 0);
+SetActorProperty(0, APROP_JumpZ, 0);
+    SetMusicVolume(0.5);
+	delay(10);
+	SetMusicVolume(0.2);
+	delay(10);
+	SetMusicVolume(0.0);
+	delay(70);
+	SetMusic("ELDMONON");
+	SetMusicVolume(0.8);
+DELAY(400);
+FADETO(1,1,1,1,1);
+CANCELFADE();
+SetActorProperty(0, APROP_Speed, 0.70);
+SetActorProperty(0, APROP_JumpZ, 8.0);
+Teleport_NoFog(159,0,0);
+SetLineSpecial(161,0);
+ACS_Execute(91,0);
+}
+
+SCRIPT 95 (VOID)
+{
+   if (CheckInventory("mononorage") >= 1)
+	{
+      SpawnSpotForced("MONONO",160,999,0);
+	  SetLineSpecial(161,80,94,0);
+		TERMINATE;
+	}
+	else
+	{
+		ACS_Execute(93,0);
+		TERMINATE;
+	}
+}
+
+SCRIPT 96 (VOID)
+{
+	SpawnSpotFacingForced("POOPIKEY",148,0);
+}
+
+script 97 (void)
+{
+PlaySound(0,"CALLE/REJAO");
+Delay(30);
+Teleport_NoFog(147,0,0);
+DELAY(30);
+PlaySound(0,"CALLE/REJAC");
+}
+
+script 98 (void)
+{
+PlaySound(0,"CALLE/REJAO");
+Delay(30);
+Teleport_NoFog(142,0,0);
+DELAY(30);
+PlaySound(0,"CALLE/REJAC");
+}
+
+script 99 (void)
+{
+if (CheckInventory("bluecard") == 1)
+{
+PlaySound(0,"CALLE/REJAO");
+Delay(30);
+Teleport_NoFog(141,0,0);
+DELAY(30);
+PlaySound(0,"CALLE/REJAC");
+}
+else
+{
+  ActivatorSound("CASA/PUERTAC",100);
+}
+}
+
+script 100 (void)
+{
+    FadeTo(0,0,0,1.0,1.0);
+	SetMusicVolume(0.8);
+	delay(10);
+    SetMusicVolume(0.5);
+	delay(10);
+	SetMusicVolume(0.2);
+	delay(10);
+	SetMusicVolume(0.0);
+	delay(70);
+	SetMusic("MUERTE");
+	SetMusicVolume(0.8);
+	Teleport_NoFog(140,0,0);
+	FadeTo(0,0,0,1.0,3.0);
+	CancelFade();
+}
+
+SCRIPT 101 (VOID)
+{
+   if (CheckInventory("miniyoAMMO") >> 1)
+	{
+      SpawnSpotForced("Miniyo",169,0,0);
+		TERMINATE;
+	}
+	else
+	{
+		delay(10);
+		TERMINATE;
+	}
+}
+
+SCRIPT 103 (VOID)
+{
+   if (CheckInventory("MONONODESNUTRIDO") + CheckInventory("MONONOFULL") == 0)
+	{
+      SpawnSpot("LZSMANGUERAS",111,0,0);
+		TERMINATE;
+	}
+	else
+	{
+		delay(10);
+		TERMINATE;
+	}
+}
+
+SCRIPT 104 (VOID)
+{
+   if (GetArmorType("corroarmor",PlayerNumber()) << 1)
+	{
+      SpawnSpot("gusanobenigno",146,0,0);
+		TERMINATE;
+	}
+	else
+	{
+		delay(10);
+		TERMINATE;
+	}
+}

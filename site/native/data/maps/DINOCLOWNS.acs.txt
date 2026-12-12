@@ -1,0 +1,286 @@
+#include "zcommon.acs"
+
+script "dinoparty" ENTER
+{
+    ChangeSky("RSKY1","RSKY1");
+	Thing_Deactivate(59);
+	SetMusic("dinomusic");
+	HealThing(100);
+	SetActorProperty(0, APROP_Speed, 0.80);
+    SetActorProperty(0, APROP_JumpZ, 8.0);
+	SetMusicVolume(0.8);
+	GiveInventory("W",1);
+	GiveInventory("isplaying",1);
+	TakeInventory("blockwea",1);
+	TakeInventory("v",1);
+	SpawnSpotFacingForced("TREX",54,1);
+	SpawnSpotFacingForced("TREX",53,2);
+	SpawnSpotFacingForced("TREX",82,3);
+	SpawnSpotFacingForced("TREX",58,4);
+	SpawnSpotFacingForced("TREX",36,6);
+	SpawnSpotFacingForced("TREX",37,8);
+	SpawnSpotFacingForced("TREX",38,9);
+	SetActorState(68,"SCRIPT2");
+	SetActorState(35,"SCRIPT2");
+	Thing_Destroy(74,1,0);
+	Thing_Destroy(70,TRUE);
+	DELAY(20);
+	ACS_Execute(1,0);
+	ACS_Execute(2,0);
+	ACS_Execute(8,0);
+	ACS_Execute(10,0);
+	SetActorState(1,"SCRIPT1");
+	SetActorState(2,"SCRIPT3");
+	SetActorState(3,"SCRIPT3");
+	SetActorState(4,"SCRIPT2");
+	SetActorState(6,"SCRIPT2");
+	SetActorState(8,"SCRIPT1");
+	SetActorState(9,"SCRIPT3");
+}
+
+script 1 (void) {
+	IF (ThingCountName("TREX",5) == 0)
+	{
+		SetActorState(68,"SEE");
+		SpawnSpotForced("dulce",68,0,0);
+		SpawnSpotForced("dulce",68,0,0);
+		Thing_Destroy(67,1);
+		spawnspot("cajallaveb",67,600);
+		ActivatorSound("kids/a",1.0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+   Restart;
+}
+
+script 2 (void) {
+	Sector_SetColor(51,1000,0,0,0);
+	Sector_SetColor(52,1000,0,0,0);
+	delay(40);
+	Sector_SetColor(51,0,1000,0,0);
+	Sector_SetColor(52,0,1000,0,0);
+	delay(40);
+	Sector_SetColor(51,0,0,1000,0);
+	Sector_SetColor(52,0,0,1000,0);
+	delay(40);
+	Sector_SetColor(51,500,0,1000,0);
+	Sector_SetColor(52,500,0,1000,0);
+	delay(40);
+	Sector_SetColor(51,500,1000,0,0);
+	Sector_SetColor(52,500,1000,0,0);
+	delay(40);
+	restart;
+}
+
+script 3 (void) {
+	SpawnSpotFacingForced("TREX",84,6);
+}
+
+script 4 (void) {
+	if (CheckInventory("bluecard") == 1)
+	{
+		Teleport_NoFog(86,270,0);
+		SpawnSpotFacingForced("TREX",34,6);
+		Delay(10);
+		ACS_Execute(5,0);
+	}
+	else
+	{
+		delay(10);
+	}
+}
+
+script 5 (void) {
+	IF (ThingCountName("TREX",8) + ThingCountName("TREX",6) == 0)
+	{
+		SetActorState(35,"SEE");
+		SpawnSpotForced("dulce",35,0,0);
+		SpawnSpotForced("dulce",35,0,0);
+		Thing_Destroy(69,1);
+		spawnspot("cajallaver",69);
+		ActivatorSound("kids/a",1.0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+   Restart;
+}
+
+script 6 (void) {
+	if (CheckInventory("redcard") == 1)
+	{
+		PLAYSOUND(0,"CALLE/REJAO");
+		DELAY(30);
+		ACS_Execute(9,0);
+		PLAYSOUND(0,"CALLE/REJAC");
+		Teleport_NoFog(39,0,0);
+		TeleportOther(6,41,0);
+	}
+	else
+	{
+		Print(s:"need red key");
+	}
+}
+
+script 7 (void) {
+	TeleportOther(6,41,0);
+}
+
+script 8 (void) {
+	Sector_SetColor(41,1000,0,0,0);
+	Sector_SetColor(42,1000,0,0,0);
+	delay(40);
+	Sector_SetColor(41,0,1000,0,0);
+	Sector_SetColor(42,0,1000,0,0);
+	delay(40);
+	Sector_SetColor(41,0,0,1000,0);
+	Sector_SetColor(42,0,0,1000,0);
+	delay(40);
+	Sector_SetColor(41,500,0,1000,0);
+	Sector_SetColor(42,500,0,1000,0);
+	delay(40);
+	Sector_SetColor(41,500,1000,0,0);
+	Sector_SetColor(42,500,1000,0,0);
+	delay(40);
+	restart;
+}
+
+script 9 (void) {
+	IF (ThingCountName("TREX",9) == 0)
+	{
+       SetMusic("nomusic");
+	   ACS_Terminate(8,0);
+	   Sector_SetColor(42,100,100,100,1000);
+	   Light_ChangeToValue(42,0);
+	   Light_ChangeToValue(17,0);
+	   Sector_SetColor(41,100,100,100,100);
+	   Light_ChangeToValue(41,0);
+	   DELAY(70);
+	   SpawnSpotFacing("PEATONM",43,583);
+	   DELAY(10);
+	   ActivatorSound("DEATH/FUEGOPM",1.0);
+	   Thing_Destroy(583,1,0);
+	   delay(70);
+	   SetMusic("dinomusic");
+	   ActivatorSound("LUZ/ON",1.0);
+	   Light_ChangeToValue(41,200);
+	   SpawnSpotFacingForced("DINOCORYDONTOSAURUSSELLADO",43,0);
+	   DELAY(10);
+	   ACS_Execute(13,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+   Restart;
+}
+
+script 10 (void) {
+	Sector_SetColor(48,1000,0,0,0);
+	delay(40);
+	Sector_SetColor(48,0,1000,0,0);
+	delay(40);
+	Sector_SetColor(48,0,0,1000,0);
+	delay(40);
+	Sector_SetColor(48,500,0,1000,0);
+	delay(40);
+	Sector_SetColor(48,500,1000,0,0);
+	delay(40);
+	restart;
+}
+
+script 11 (void) {
+	SetLineBlocking(44,BLOCK_EVERYTHING);
+}
+
+script 13 (void) {
+	IF (CheckInventory("V") == 1)
+	{
+       SetMusic("NOMUSIC");
+	    DELAY(10);
+	    FadeTo(0,0,0,1.0,0.02);
+		delay(10);
+		fadeto(0,0,0,1.0,0.02);
+		CancelFade();
+		SpawnSpotFacingForced("DINOCORYDONTOSAURUS",66,1000);
+		SetMusic("DEVORADO");
+		SetMusicVolume(2.0);
+		Teleport_NoFog(65,90,0);
+		ACS_Execute(14,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+   Restart;
+}
+
+script 14 (void) {
+	if (ThingCountName("DINOCORYDONTOSAURUS",1000) == 0)
+	{
+		SetMusic("NOMUSIC");
+		delay(400);
+		FadeTo(500,500,500,1.0,1.0);
+		delay(30);
+		TakeInventory("isplaying",1);
+		GiveInventory("BLOCKWEA",1);
+		SetWeapon("BLOCKWEA");
+		delay(100);
+		ActivatorSound("kids/a",1.0);
+		ACS_Execute(16,0);
+		ACS_Execute(15,0);
+		Delay(10);
+		SetActorProperty(0, APROP_JumpZ, 0.0);
+		Delay(40);
+		Teleport_NoFog(50,0,0);
+		ActivatorSound("kids/C",1.0);
+		Thing_Activate(59);
+		SetActorProperty(0, APROP_Speed, 0.04);
+		FadeTo(500,500,500,1.0,7.0);
+		CancelFade();
+		SetMusic("paradiso");
+		delay(200);
+		FADETO(700,40,80,1.0,4.0);
+		delay(500);
+  			SETFONT("F_THEEND");
+			HudMessage(s:"A";
+		HUDMSG_FADEOUT, 1, CR_RED, 0.5, 0.5,0,9.0);
+		Terminate;
+	}
+	else
+	{
+	 delay(10);
+	}
+	restart;
+}
+
+script 15 (void) {
+	if (CheckInventory("mononofull") + CheckInventory("MONONODESNUTRIDO") >= 1) {
+		SpawnSpot("monono",73,0,0);
+		terminate;
+	}
+		else
+	{
+		Delay(10);
+		Terminate;
+    }
+}
+
+script 16 (void) {
+	if (CheckInventory("LANZAF") == 1) {
+		SpawnSpot("frida",75,0,0);
+		terminate;
+	}
+		else
+	{
+		Delay(10);
+		Terminate;
+    }
+}

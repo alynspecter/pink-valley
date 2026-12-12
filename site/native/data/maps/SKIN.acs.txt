@@ -1,0 +1,633 @@
+#include "zcommon.acs"
+
+SCRIPT "PAJERO" ENTER
+{
+	GiveInventory("BLOCKWEA",1);
+	SetWeapon("BLOCKWEA");
+	SetActorProperty(0, APROP_Speed, 0.50);
+	SetActorProperty(0, APROP_JumpZ, 0);
+    PlaySound(2,"TV/1",CHAN_BODY,1.0);
+	ACS_Execute(1,0);
+	ACS_Execute(100,0);
+	ACS_Execute(108,0);
+	SectorSound("none",5);
+	SectorSound("none",7);
+	SectorSound("none",10);
+	SectorSound("none",12);
+	SectorSound("none",22);
+	SectorSound("none",24);
+	SectorSound("none",27);
+	TakeInventory("U",1);
+	TakeInventory("V",1);
+	TakeInventory("F",1);
+	ChangeSky("SKY14","SKY14");
+
+}
+
+script 1 (VOID)
+{
+	INT A = RANDOM(1,10);
+
+	if (A > 8)
+	{
+		ACS_Execute(2,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(400);
+	}
+
+	RESTART;
+}
+
+script 2 (void)
+{
+	PlaySound(2,"lm/exist",CHAN_BODY,1.0);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV09");
+	DELAY(100);
+	PlaySound(2,"TV/1",CHAN_BODY,1.0);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV01");
+	DELAY(1000);
+	ACS_Execute(12,0);
+}
+
+script 3 (void)
+{
+	PlaySound(2,"tv/2",CHAN_BODY,1.0);
+	SetActorProperty(0, APROP_Speed, 0.03);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV06");
+	DELAY(30);
+	StopSound(2,CHAN_BODY);
+	Light_Stop(79);
+	Light_Fade(79,0,20);
+	Light_ChangeToValue(79,64);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV01");
+	DELAY(200);
+	FadeTo(0,0,0,1.0,5.0);
+	DELAY(400);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	Teleport_NoFog(17,90,0);
+	SetActorState(16,"SCRIPT");
+	DELAY(20);
+	SetActorProperty(0, APROP_Speed, 0.0);
+    FadeTo(0,0,0,1.0,0.0);
+	Thing_Remove(16);
+	SetMusic("ANYBODY");
+	DELAY(400);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	SetActorProperty(0, APROP_Speed, 0.3);
+	SetActorProperty(0, APROP_JumpZ, 8.0);
+	TakeInventory("BLOCKWEA",1);
+	Teleport_NoFog(19,180,0);
+}
+
+script 4 (VOID)
+{
+	INT A = RANDOM(1,10);
+
+	if (A > 7)
+	{
+		ACS_Execute(3,0);
+		ACS_Terminate(1,0);
+		ACS_Terminate(12,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(400);
+	}
+
+	restart;
+}
+
+script 5 (void)
+{
+	PlaySound(2,"lm/exist",CHAN_BODY,1.0);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV09");
+	DELAY(100);
+	PlaySound(2,"TV/1",CHAN_BODY,1.0);
+	SetLineTexture(1,SIDE_FRONT,TEXTURE_BOTTOM,"TV01");
+	DELAY(1000);
+	ACS_Execute(4,0);
+}
+
+script 6 (void)
+{
+   SetLineSpecial(6,80,7);
+   SetLineSpecial(11,80,10);
+   GiveInventory("U",1);
+   delay(250);
+   Thing_Remove(4);
+}
+
+script 7 (void)
+{
+	Floor_RaiseToLowestCeiling(5,1000);
+}
+
+script 8 (void)
+{
+	GiveInventory("V",1);
+	SetLineSpecial(9,80,9);
+}
+
+script 9 (void)
+{
+	Floor_RaiseToLowestCeiling(7,1000);
+	SetLineSpecial(13,80,11);
+}
+
+script 10 (void)
+{
+	Floor_RaiseToLowestCeiling(10,1000);
+}
+
+script 11 (void)
+{
+	Floor_RaiseToLowestCeiling(12,1000);
+	SetLineSpecial(11,0);
+}
+
+script 12 (VOID)
+{
+	INT A = RANDOM(1,10);
+
+	if (A > 8)
+	{
+		PlaySound(2,"TV/1",CHAN_BODY,1.0);
+		RESTART;
+	}
+	else
+	{
+		DELAY(400);
+	}
+
+	RESTART;
+}
+
+SCRIPT 13 (VOID)
+{
+	SetLINEBlocking(15,BLOCKF_PLAYERS);
+}
+
+SCRIPT 14 (VOID)
+{
+	FadeTo(0,0,0,1.0,1.2);
+	DELAY(40);
+	GiveInventory("R",1);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	Teleport_NoFog(18,180,0);
+}
+
+SCRIPT 15 (VOID)
+{
+	FadeTo(0,0,0,1.0,1.2);
+	DELAY(40);
+	GiveInventory("R",1);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	Teleport_NoFog(19,180,0);
+}
+
+SCRIPT 16 (VOID)
+{
+	FadeTo(0,0,0,1.0,1.2);
+	DELAY(40);
+	GiveInventory("R",1);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	Teleport_NoFog(20,0,0);
+}
+
+SCRIPT 17 (VOID)
+{
+	FadeTo(0,0,0,1.0,1.2);
+	DELAY(40);
+	GiveInventory("R",1);
+	FadeTo(0,0,0,1.0,5.0);
+	CancelFade();
+	Teleport_NoFog(21,0,0);
+}
+
+script 18 (VOID)
+{
+
+	if (CheckInventory("R") >= 3)
+	{
+		Floor_LowerToNearest(22,1000);
+		SetLineSpecial(23,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+
+	TERMINATE;
+}
+
+SCRIPT 19 (void)
+{
+	Floor_LowerToLowest(22,1000);
+}
+
+script 20 (VOID)
+{
+
+	if (CheckInventory("BLUECARD") + CheckInventory("CAJALLAVEB") > 0)
+	{
+		Floor_LowerToNearest(24,1000);
+		SpawnSpot("CANDLESTICK",81,0,0);
+		SetLineSpecial(25,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+
+	TERMINATE;
+}
+
+script 21 (VOID)
+{
+
+	if (CheckInventory("poopikey") == 1)
+	{
+		Teleport_NoFog(26,90,0);
+		Autosave();
+	    SetActorProperty(0, APROP_Speed, 0.7);
+		SetActorProperty(0, APROP_JumpZ, 8.0);
+		SetMusic("ANYBODY");
+		TERMINATE;
+	}
+	else
+	{
+		ActivatorSound("CASA/PUERTAC",100);
+		delay(20);
+	}
+
+	TERMINATE;
+}
+
+SCRIPT 22 (VOID)
+{
+	Floor_LowerToNearest(27,1000);
+	Floor_RaiseByValue(30,500,1000);
+	Floor_RaiseToHighest(42,500);
+	SetLineSpecial(31,80,24);
+	SetLineSpecial(35,80,25);
+	SpawnSpot("MUTILADOS",28,0,0);
+	SpawnSpotFacingForced("SEXUALASSA",29,0);
+}
+
+script 23 (VOID)
+{
+
+	if (CheckInventory("REDCARD") == 1)
+	{
+		Teleport_NoFog(1000,0,0);
+		SetMusic("nomusic");
+		delay(700);
+		Exit_Normal(0);
+		TERMINATE;
+	}
+	else
+	{
+		ActivatorSound("CASA/PUERTAC",100);
+		delay(20);
+	}
+
+	TERMINATE;
+}
+
+script 24 (void)
+{
+   SpawnSpot("MUTILADOS",32,0,0);
+   SpawnSpot("FLUID",33,0,0);
+   SetLineSpecial(31,0);
+}
+
+script 25 (void)
+{
+   SpawnSpot("MUTILADOS",32,0,0);
+   SpawnSpotFacing("FLUID",34,0);
+   SetLineSpecial(35,0);
+   SetLineSpecial(39,80,26);
+}
+
+script 26 (void)
+{
+   SpawnSpotFacing("MATRIARCA",38,500);
+   SetLineSpecial(39,0);
+   SetLineSpecial(40,80,27);
+}
+
+script 27 (void)
+{
+   SpawnSpotFacing("MATRIARCA",41,500);
+   SetLineSpecial(40,0);
+   SetLineSpecial(43,80,28);
+   SetLineSpecial(49,80,101);
+}
+
+script 28 (void)
+{
+   SpawnSpotFacing("LOVEM",44,0);
+   SetLineSpecial(43,0);
+   SetLineSpecial(45,80,29);
+   SetLineSpecial(49,0);
+   SetLineSpecial(50,80,32);
+}
+
+script 29 (void)
+{
+   SpawnSpotFacing("SEXUALASSA",46,501);
+   SpawnSpotFacing("MATRIARCA",47,501);
+   SetLineSpecial(45,0);
+}
+
+script 30 (void)
+{
+   SpawnSpotFacing("FLUID",36,0);
+}
+
+script 31 (void)
+{
+   SpawnSpotFacing("LOVEM",37,0);
+}
+
+script 32 (void)
+{
+   ACS_Execute(102,0);
+   SetLineSpecial(31,0);
+   SetLineSpecial(50,0);
+}
+
+script 33 (void)
+{
+	setlinespecial(61,80,34);
+	setlinespecial(60,0);
+}
+
+script 34 (void)
+{
+	TeleportOther(62,63,0);
+	delay(10);
+	setlinespecial(61,0);
+}
+
+script 35 (void)
+{
+  SpawnSpotFacingForced("IDOLA",66,0);
+  SetLineSpecial(67,80,36);
+}
+
+script 36 (void)
+{
+  SpawnSpotFacingForced("BIPEDA",68,0);
+}
+
+script 37 (VOID)
+{
+
+	if (CheckInventory("REDCARD") == 1)
+	{
+		Teleport_NoFog(1000,0,0);
+		SetMusic("nomusic");
+		GiveInventory("w",1);
+		delay(700);
+		Exit_Normal(0);
+		TERMINATE;
+	}
+	else
+	{
+		ActivatorSound("CASA/PUERTAC",100);
+		ACS_Execute(38,0);
+		delay(20);
+	}
+
+	TERMINATE;
+}
+
+script 38 (void)
+{
+	IF (CheckInventory("F") == 1)
+	{
+	SpawnSpotFacingForced("matriarca",69,0);
+	SpawnSpotFacingForced("diva",76,0);
+	TakeInventory("F",1);
+	ACS_Execute(105,0);
+	TERMINATE;
+	}
+	else
+	{
+		TERMINATE;
+	}
+}
+
+script 100 (VOID)
+{
+
+	if (CheckInventory("U") + CheckInventory("V") == 2)
+	{
+		ACS_Terminate(1,0);
+		ACS_Terminate(12,0);
+		SetLineSpecial(80,80,3);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+
+	RESTART;
+}
+
+script 101 (VOID)
+{
+    INT A = ThingCountName("MATRIARCA",500);
+
+	if (A == 0)
+	{
+		SpawnSpotFacing("MATRIARCA",48,0);
+		SetLineSpecial(49,0);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+
+	TERMINATE;
+}
+
+script 102 (VOID)
+{
+    INT A = ThingCountName("MATRIARCA",501);
+	INT B = ThingCountName("SEXUALASSA",501);
+
+	if (A == 0)
+	{
+		SpawnSpotFacing("MATRIARCA",48,0);
+		Floor_LowerToLowest(30,500);
+		Floor_LowerToLowest(42,500);
+		TERMINATE;
+	}
+	else
+	{
+		DELAY(10);
+	}
+
+	RESTART;
+}
+
+script 103 (VOID)
+{
+
+	if (CheckInventory("BLUECARD") == 1)
+	{
+		Teleport_NoFog(54,0,0);
+		Autosave();
+		GiveInventory("F",1);
+		SetMusic("NOMUSIC");
+		ACS_Execute(109,0);
+		SetActorProperty(0, APROP_Speed, 0.7);
+		SetActorProperty(0, APROP_JumpZ, 8.0);
+		thing_remove(78);
+		TERMINATE;
+	}
+	else
+	{
+		ActivatorSound("CASA/PUERTAC",100);
+		delay(20);
+	}
+
+	TERMINATE;
+}
+
+script 104 (VOID)
+{
+    INT A = ThingCountName("IDOLA",62);
+
+	if (A == 0)
+	{
+		SpawnSpotFacing("IDOLA",65,502);
+		SetLineSpecial(64,0);
+		SetLineSpecial(75,80,106);
+		TERMINATE;
+	}
+	else
+	{
+		SetLineSpecial(64,0);
+	}
+
+	TERMINATE;
+}
+
+script 105 (VOID)
+{
+	INT A = RANDOM(1,5);
+
+	if (A == 1)
+	{
+		SpawnSpotFacing("cajallaver",70,0);
+		TERMINATE;
+	}
+	    if (A == 2)
+	{
+	    SpawnSpotFacing("cajallaver",71,0);
+		TERMINATE;
+	}
+    	if (A == 3)
+	{
+	    SpawnSpotFacing("cajallaver",72,0);
+		TERMINATE;
+	}
+		if (A == 4)
+	{
+	    SpawnSpotFacing("cajallaver",73,0);
+		TERMINATE;
+	}
+		if (A == 5)
+	{
+	    SpawnSpotFacing("cajallaver",74,0);
+		TERMINATE;
+	}
+}
+
+script 106 (VOID)
+{
+    INT A = ThingCountName("IDOLA",502);
+	INT B = ThingCountName("IDOLA",62);
+	if (A + B == 0)
+	{
+		SpawnSpotFacing("IDOLA",65,503);
+		SetLineSpecial(75,0);
+		TERMINATE;
+	}
+	else
+	{
+		SetLineSpecial(75,0);
+	}
+
+	TERMINATE;
+}
+
+script 107 (VOID)
+{
+    INT A = ThingCountName("IDOLA",502);
+	INT B = ThingCountName("IDOLA",62);
+	INT c = ThingCountName("IDOLA",503);
+	if (A + B + c == 0)
+	{
+		SpawnSpotFacing("IDOLA",66,504);
+	}
+	else
+	{
+		SetLineSpecial(75,0);
+	}
+
+	TERMINATE;
+}
+
+script 108 (VOID)
+{
+
+	if (CheckInventory("lanzadientes") == 0)
+	{
+		SpawnSpotFacing("lanzadientes",77,0);
+		TERMINATE;
+	}
+	else
+	{
+		SpawnSpotFacing("LZSPARTES",77,0);
+	}
+
+	TERMINATE;
+}
+
+script 109 (void) {
+	if (CheckInventory("REDSKUXX") == 1) {
+		SetMusic("DELACARV");
+		SetMusicVolume(0.1);
+		Delay(20);
+		SetMusicVolume(0.2);
+		Delay(20);
+		SetMusicVolume(0.3);
+				Delay(20);
+		SetMusicVolume(0.5);
+				Delay(20);
+		SetMusicVolume(0.6);
+		TERMINATE;
+	}
+	else
+	{
+		Delay(10);
+	}
+	RESTART;
+}

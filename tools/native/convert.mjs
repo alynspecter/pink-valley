@@ -1,0 +1,214 @@
+// Native-engine asset converter.
+//   node tools/native/convert.mjs ["C:/path/to/Pink Valley"]
+// Reads the original mod (THE_PINK_VALLEY - ENG.pk3 + freedoom2.wad) and writes
+// site/native/data/: maps/*.pvm (deflated binary maps), textures.bin/.json.
+import fs from 'fs';
+import path from 'path';
+import zlib from 'zlib';
+import { fileURLToPath } from 'url';
+import { readZip, readWad, decodeDoomPic, decodeFlat, encodePNG, imageInfo, parseTextureX, lumpName } from './lib.mjs';
+import { convertMap, packArrays } from './maps.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = process.argv[2] || 'C:/Users/Azure/Documents/Pink Valley';
+const OUT = path.resolve(HERE, '../../site/native/data');
+const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
+fs.mkdirSync(path.join(OUT, 'maps'), { recursive: true });
+
+const t0 = Date.now();
+const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+
+const mod = readZip(fs.readFileSync(path.join(SRC, 'THE_PINK_VALLEY - ENG.pk3')));
+const iwadLumps = readWad(fs.readFileSync(path.join(SRC, 'freedoom2.wad')));
+const PAL = iwadLumps.find((l) => l.name === 'PLAYPAL').data;
+log('loaded', mod.size, 'mod entries,', iwadLumps.length, 'iwad lumps');
+
+// ---- namespaces --------------------------------------------------------------
+const modNS = {};
+for (const [p, e] of mod) {
+  if (!p.includes('/')) continue;
+  const ns = p.split('/')[0].toUpperCase();
+  (modNS[ns] ||= new Map()).set(lumpName(p), e);
+}
+const iwadNS = { P: new Map(), F: new Map(), S: new Map(), G: new Map() };
+{
+  let cur = 'G';
+  for (const l of iwadLumps) {
+    const m = /^(P|PP|F|FF|S|SS)_(START|END)$/.exec(l.name);
+    if (m) { cur = m[2] === 'START' ? m[1][0] : 'G'; continue; }
+    if (/^P\d_(START|END)$|^F\d_(START|END)$/.test(l.name)) continue;
+    if (l.data.length) iwadNS[cur].set(l.name, l);
+  }
+}
+const modLump = (n) => mod.get(n)?.get();
+const iwadLump = (n) => iwadLumps.find((l) => l.name === n)?.data;
+
+// ---- image blobs ---------------------------------------------------------------
+const blobs = []; const blobKey = new Map();
+function addBlob(key, make) {
+  if (blobKey.has(key)) return blobKey.get(key);
+  const r = make(); if (!r) { blobKey.set(key, -1); return -1; }
+  blobs.push(r); blobKey.set(key, blobs.length - 1); return blobs.length - 1;
+}
+function modImage(ns, name) {
+  const e = modNS[ns]?.get(name); if (!e) return -1;
+  return addBlob(`mod:${ns}:${name}`, () => {
+    const b = e.get(); const info = imageInfo(b);
+    if (info) return { bytes: b, ...info };
+    const pic = ns === 'FLATS' && b.length === 4096 ? decodeFlat(b, PAL) : decodeDoomPic(b, PAL);
+    return pic && { bytes: encodePNG(pic.w, pic.h, pic.rgba, pic.ox, pic.oy), w: pic.w, h: pic.h, ox: pic.ox, oy: pic.oy };
+  });
+}
+function iwadImage(ns, name) {
+  const l = iwadNS[ns].get(name); if (!l) return -1;
+  return addBlob(`iwad:${ns}:${name}`, () => {
+    const pic = ns === 'F' ? decodeFlat(l.data, PAL) : decodeDoomPic(l.data, PAL);
+    return pic && { bytes: encodePNG(pic.w, pic.h, pic.rgba, pic.ox, pic.oy), w: pic.w, h: pic.h, ox: pic.ox, oy: pic.oy };
+  });
+}
+function patch(name) {
+  for (const ns of ['TEXTURES', 'SPRITES', 'GRAPHICS', 'FLATS']) { const b = modImage(ns, name); if (b >= 0) return b; }
+  for (const ns of ['P', 'S', 'F', 'G']) { const b = iwadImage(ns, name); if (b >= 0) return b; }
+  return -1;
+}
+
+// ---- texture definitions ------------------------------------------------------------
+const modTexX = new Map(), iwadTexX = new Map(), iwadTexOrder = [];
+for (const n of ['TEXTURE1', 'TEXTURE2']) {
+  const b = modLump(n); if (b) for (const t of parseTextureX(b, modLump('PNAMES'))) modTexX.set(t.name, t);
+  const ib = iwadLump(n); if (ib) for (const t of parseTextureX(ib, iwadLump('PNAMES'))) { iwadTexX.set(t.name, t); iwadTexOrder.push(t.name); }
+}
+const modTexLump = new Map();
+{
+  const txt = modLump('TEXTURES')?.toString('latin1') || '';
+  const re = /texture\s+"?([\w-]+)"?\s*,\s*(\d+)\s*,\s*(\d+)\s*\{([^}]*)\}/gi; let m;
+  while ((m = re.exec(txt))) {
+    const patches = [...m[4].matchAll(/patch\s+"?([\w-]+)"?\s*,\s*(-?\d+)\s*,\s*(-?\d+)/gi)].map((p) => ({ name: p[1].toUpperCase(), x: +p[2], y: +p[3] }));
+    modTexLump.set(m[1].toUpperCase(), { name: m[1].toUpperCase(), w: +m[2], h: +m[3], scaleX: 1, scaleY: 1, patches });
+  }
+}
+const composite = (t, patchFn) => {
+  const parts = []; for (const p of t.patches) { const b = patchFn(p.name); if (b >= 0) parts.push([b, p.x, p.y]); }
+  return { w: t.w / t.scaleX, h: t.h / t.scaleY, pw: t.w, ph: t.h, parts };
+};
+const direct = (b) => b < 0 ? null : { w: blobs[b].w, h: blobs[b].h, pw: blobs[b].w, ph: blobs[b].h, parts: [[b, 0, 0]] };
+const iwadPatch = (n) => { for (const ns of ['P', 'S', 'F', 'G']) { const b = iwadImage(ns, n); if (b >= 0) return b; } return -1; };
+const src = {
+  modTex: (n) => direct(modImage('TEXTURES', n)),
+  modFlat: (n) => direct(modImage('FLATS', n)),
+  modLumpTex: (n) => modTexLump.has(n) ? composite(modTexLump.get(n), patch) : null,
+  modTexX: (n) => modTexX.has(n) ? composite(modTexX.get(n), patch) : null,
+  iwadTexX: (n) => iwadTexX.has(n) ? composite(iwadTexX.get(n), iwadPatch) : null,
+  iwadFlat: (n) => direct(iwadImage('F', n)),
+};
+const WALL_ORDER = ['modTex', 'modLumpTex', 'modTexX', 'modFlat', 'iwadTexX', 'iwadFlat'];
+const FLAT_ORDER = ['modFlat', 'modTex', 'modLumpTex', 'modTexX', 'iwadFlat', 'iwadTexX'];
+function resolve(name, flat) {
+  if (!name || name === '-') return null;
+  for (const k of flat ? FLAT_ORDER : WALL_ORDER) {
+    const d = src[k](name);
+    if (d && d.parts.length) {
+      const hb = modImage('HIRES', name);
+      if (hb >= 0) { d.pw = blobs[hb].w; d.ph = blobs[hb].h; d.parts = [[hb, 0, 0]]; d.hires = true; }
+      d.src = k; return d;
+    }
+  }
+  return null;
+}
+
+// ---- maps -----------------------------------------------------------------------------
+const used = new Set(['SKY1']);
+// every texture the mod ships (scripts can switch to any of them, e.g. ChangeSky)
+for (const ns of ['TEXTURES', 'FLATS']) for (const n of modNS[ns]?.keys() || []) used.add(n);
+for (const n of modTexX.keys()) used.add(n);
+for (const n of modTexLump.keys()) used.add(n);
+const mapInfo = [];
+const mapEntries = [...mod.keys()].filter((p) => /^MAPS\/.+\.wad$/i.test(p) && mod.get(p).size > 12);
+for (const p of mapEntries) {
+  const name = lumpName(p);
+  if (ONLY && !ONLY.includes(name)) continue;
+  const names = ['-']; const idx = new Map([['-', 0]]);
+  const texIndex = (n) => { n = n || '-'; if (!idx.has(n)) { idx.set(n, names.length); names.push(n); used.add(n); } return idx.get(n); };
+  const r = convertMap(name, Buffer.from(mod.get(p).get()), texIndex);
+  const bin = packArrays({ ...r.info, textures: names }, r.arrays);
+  const z = zlib.deflateRawSync(bin, { level: 9 });
+  fs.writeFileSync(path.join(OUT, 'maps', name + '.pvm'), z);
+  fs.writeFileSync(path.join(OUT, 'maps', name + '.acs.txt'), r.scriptsSource);
+  mapInfo.push({ ...r.info, bytes: z.length });
+  log(name, JSON.stringify(r.info), (z.length / 1e6).toFixed(2) + 'MB');
+}
+
+// ---- animations (ANIMDEFS + iwad ANIMATED/SWITCHES) ---------------------------------
+const anims = [], warps = [], switches = [];
+{
+  const toks = (modLump('ANIMDEFS')?.toString('latin1') || '').replace(/\/\/[^\n]*/g, '').split(/\s+/).filter(Boolean);
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i].toUpperCase();
+    if (t === 'WARP' || t === 'WARP2') { warps.push({ type: t, name: toks[i + 2].toUpperCase() }); used.add(toks[i + 2].toUpperCase()); i += 2; }
+    else if (t === 'TEXTURE' || t === 'FLAT') {
+      const a = { flat: t === 'FLAT', name: toks[++i].toUpperCase(), frames: [] };
+      while (toks[i + 1] && toks[i + 1].toUpperCase() === 'PIC') {
+        const f = toks[i + 2].toUpperCase(); let tics = 0;
+        if (toks[i + 3]?.toUpperCase() === 'TICS') { tics = +toks[i + 4]; i += 4; } else if (toks[i + 3]?.toUpperCase() === 'RAND') { tics = +toks[i + 4]; i += 5; } else i += 2;
+        a.frames.push([f, tics]);
+      }
+      anims.push(a);
+    } else if (t === 'SWITCH') {
+      const s = { name: toks[++i].toUpperCase(), on: [], off: [] };
+      while (toks[i + 1] && /^(ON|OFF)$/i.test(toks[i + 1])) {
+        const which = toks[++i].toLowerCase();
+        if (/^SOUND$/i.test(toks[i + 1])) { s.sound = toks[i + 2]; i += 2; }
+        while (toks[i + 1] && /^PIC$/i.test(toks[i + 1])) { s[which].push([toks[i + 2].toUpperCase(), +toks[i + 4]]); i += 4; }
+      }
+      switches.push(s);
+    }
+  }
+  // iwad ANIMATED (only sequences that touch used textures)
+  const A = iwadLump('ANIMATED');
+  const flatOrder = [...iwadNS.F.keys()];
+  if (A) for (let o = 0; o + 23 <= A.length && A[o] !== 255; o += 23) {
+    const isTex = A[o] & 1; const last = A.toString('latin1', o + 1, o + 10).replace(/\0.*$/, '').toUpperCase(); const first = A.toString('latin1', o + 10, o + 19).replace(/\0.*$/, '').toUpperCase();
+    const speed = A.readInt32LE(o + 19); const order = isTex ? iwadTexOrder : flatOrder;
+    const a = order.indexOf(first), b = order.indexOf(last); if (a < 0 || b < a) continue;
+    const seq = order.slice(a, b + 1);
+    if (!seq.some((n) => used.has(n)) || anims.some((x) => seq.includes(x.name))) continue;
+    for (const n of seq) anims.push({ flat: !isTex, name: n, frames: seq.slice(seq.indexOf(n)).concat(seq.slice(0, seq.indexOf(n))).map((f) => [f, speed]), cycle: true });
+  }
+  const S = iwadLump('SWITCHES');
+  if (S) for (let o = 0; o + 20 <= S.length; o += 20) {
+    const a = S.toString('latin1', o, o + 9).replace(/\0.*$/, '').toUpperCase(), b = S.toString('latin1', o + 9, o + 18).replace(/\0.*$/, '').toUpperCase();
+    if (!a || S.readInt16LE(o + 18) === 0) break;
+    if (used.has(a) || used.has(b)) switches.push({ name: a, on: [[b, 0]], off: [], pair: true });
+  }
+  for (const a of anims) for (const [f] of a.frames) used.add(f);
+  for (const s of switches) { used.add(s.name); for (const [f] of s.on) used.add(f); }
+}
+
+// ---- textures ---------------------------------------------------------------------------
+const tex = {}, flat = {}, missing = [];
+for (const n of used) {
+  if (n === '-') continue;
+  const w = resolve(n, false), f = resolve(n, true);
+  if (w) tex[n] = w;
+  if (f && (!w || f.src !== w.src)) flat[n] = f;
+  if (!w && !f) missing.push(n);
+}
+let off = 0; const blobIndex = []; const parts = [];
+for (const b of blobs) { blobIndex.push([off, b.bytes.length, b.w, b.h, b.ox || 0, b.oy || 0]); parts.push(b.bytes); off += b.bytes.length; }
+fs.writeFileSync(path.join(OUT, 'textures.bin'), Buffer.concat(parts));
+const strip = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { w: v.w, h: v.h, pw: v.pw, ph: v.ph, parts: v.parts }]));
+fs.writeFileSync(path.join(OUT, 'textures.json'), JSON.stringify({ blobs: blobIndex, tex: strip(tex), flat: strip(flat), anims, warps, switches }));
+log('textures', Object.keys(tex).length, 'walls,', Object.keys(flat).length, 'flat-only,', blobs.length, 'images,', (off / 1e6).toFixed(2) + 'MB; missing:', missing.join(' '));
+
+// ---- map list from ZMAPINFO ---------------------------------------------------------------
+{
+  const txt = modLump('ZMAPINFO').toString('latin1');
+  const re = /^\s*map\s+(\S+)\s+"([^"]*)"\s*\{([^}]*)\}/gim; let m; const list = [];
+  while ((m = re.exec(txt))) {
+    const props = {};
+    for (const line of m[3].split('\n')) { const k = /^\s*(\w+)\s*(?:=\s*(.*?))?\s*$/.exec(line); if (k && k[1]) props[k[1].toLowerCase()] = k[2] ?? true; }
+    list.push({ lump: m[1], title: m[2], ...props, ...(mapInfo.find((i) => i.name.toUpperCase() === m[1].toUpperCase()) || {}) });
+  }
+  fs.writeFileSync(path.join(OUT, 'maps.json'), JSON.stringify(list, null, 1));
+}
+log('done');

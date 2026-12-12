@@ -1,0 +1,32 @@
+#include "zcommon.acs"
+
+script "pp" ENTER
+ {
+	ChangeSky("SKY14","SKY14");
+	SetMusic("NOMUSIC");
+	ClearInventory();
+    TakeInventory("ISPLAYING",1);
+	delay(10);
+	GiveInventory("blockwea",1);
+	AmbientSound("NOCHESDEINSOMNIO",2.0);
+	SpawnSpotFacingForced("ELLAYYO2",1,1000);
+	SetActorProperty(0, APROP_Speed, 0.0);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	FadeTo(0,0,0,1.0,0.1);
+	DELAY(1322);
+	FadeTo(0,0,0,1.0,1.0);
+	CancelFade();
+	ACS_Execute(1,0);
+ }
+
+ script 1 (void)
+ {
+	Teleport_NoFog(3,90,0);
+	Scroll_Floor(2,0,-30,CARRY);
+	DELAY(1700);
+    FadeTo(0,0,0,1.0,10.0);
+	DELAY(500);
+			SETFONT("F_THEEND");
+			HudMessage(s:"A";
+		HUDMSG_FADEOUT, 1, CR_RED, 0.5, 0.5,0,9.0);
+ }

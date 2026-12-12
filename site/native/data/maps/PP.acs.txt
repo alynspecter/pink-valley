@@ -1,0 +1,7 @@
+#include "zcommon.acs"
+
+SCRIPT "PAJERO" ENTER
+{
+	SetActorProperty(0, APROP_Speed, 6.0);
+	SetActorProperty(0, APROP_JumpZ, 0);
+}

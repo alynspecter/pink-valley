@@ -1,0 +1,239 @@
+#include "zcommon.acs"
+
+script "ChangeTrack" ENTER
+ {
+    SetMusic ("d_dm2int");
+	TakeInventory("isplaying",1);
+	ChangeSky("blanco","blanco");
+	SetActorProperty(0, APROP_Speed, 0.10);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	Scroll_Texture_Both(1,1000,0,0,0);
+	Scroll_Texture_Both(2,0,1000,0,0);
+	Scroll_Floor(54,0,400,0);
+	SetGlobalFogParameter (FOGP_DENSITY, 100);
+    SetGlobalFogParameter (FOGP_OUTSIDEDENSITY, 75);
+    Sector_SetFade(47, 100, 100, 100);
+	SetActorState(70,"script1");
+	SetActorState(71,"SCRIPT2");
+	SetActorState(72,"SCRIPT2");
+	SetActorState(73,"SCRIPT1");
+	SetActorState(78,"see2");
+	Line_SetBlocking(200,BLOCKF_HITSCAN,0);
+ }
+script 1 (void)
+{
+
+ SetMusic("*");
+ delay (50);
+ SetMusic("OTRODIA", 0);
+ SetActorProperty(0, APROP_Speed, 0.40);
+ GiveInventory("PIBTAR",1);
+}
+script 2 (void)
+{
+Delay(50);
+Teleport_NoFog(0,0,55);
+ChangeSky("blanco","blanco");
+SetMusic ("11Rb");
+TakeInventory("PIBTAR",1);
+SetActorProperty(0, APROP_Speed, 0.10);
+}
+script 3 (void)
+{
+SetActorProperty(0, APROP_Speed, 0);
+Delay(100);
+Exit_Normal(0);
+}
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,41);
+}
+script 5 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,37);
+}
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+script 8 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+ ChangeSky("Rsky1","Rsky1");
+Teleport_NoFog(0,0,51);
+SetMusic("NOMUSIC");
+delay (60);
+SetMusic("OTRODIA", 0);
+SetActorProperty(0, APROP_Speed, 0.40);
+GiveInventory("PIBTAR",1);
+}
+script 10 (void)
+{
+PlaySound(74,"FAMI/ALMU");
+SoundVolume(74,CHAN_BODY,1.0);
+}
+
+script 11 (void)
+{
+IF (CheckInventory("U") == 1)
+   {
+   TakeInventory("U",1);
+   SetMusic("VIENTOA");
+   DELAY(10);
+   SetMusicVolume(0.0);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.7);
+   DELAY(10);
+   SetMusicVolume(1.0);
+}
+    ELSE
+	{
+   GiveInventory("U",1);
+   SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SETMUSIC("NOMUSIC");
+	}
+}
+
+script 12 (void)
+{
+IF (CheckInventory("U") == 1)
+   {
+   TakeInventory("U",1);
+   SetMusic("OTRODIA");
+   DELAY(10);
+   SetMusicVolume(0.0);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.7);
+   DELAY(10);
+   SetMusicVolume(1.0);
+}
+    ELSE
+	{
+   GiveInventory("U",1);
+   SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SETMUSIC("NOMUSIC");
+	}
+}
+
+script 13 (void)
+{
+   IF (CheckInventory("U") == 1)
+   {
+   TakeInventory("U",1);
+   SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SETMUSIC("NOMUSIC");
+}
+    ELSE
+	{
+   GiveInventory("U",1);
+   SetMusic("VIENTOB");
+   DELAY(10);
+   SetMusicVolume(0.0);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.7);
+   DELAY(10);
+   SetMusicVolume(1.0);
+	}
+}
+
+SCRIPT 14 (VOID)
+{
+   SETMUSIC("OTRODIA");
+   SETMUSICVOLUME(1.0);
+}
+
+SCRIPT 15 (VOID)
+{
+   SETMUSIC("VIENTOA");
+   SETMUSICVOLUME(1.0);
+}
+
+script 16 (void)
+{
+   IF (CheckInventory("U") == 0)
+   {
+
+   GiveInventory("U",1);
+   SETMUSIC("VIENTOB");
+   SetMusicVolume(1.0);
+}
+    ELSE
+	{
+   SETMUSIC("VIENTOB");
+   SetMusicVolume(1.0);
+	}
+}
+
+SCRIPT 17 (VOID)
+{
+	TakeInventory("U",1);
+	SETMUSIC("VIENTOA");
+}
+
+SCRIPT 18 (VOID)
+{
+   SetMusicVolume(0.8);
+   DELAY(10);
+   SetMusicVolume(0.5);
+   DELAY(10);
+   SetMusicVolume(0.3);
+   DELAY(10);
+   SetMusicVolume(0.1);
+   DELAY(10);
+   SetMusicVolume(0.0);
+   SETMUSIC("NOMUSIC");
+}
+
+SCRIPT 19 (VOID)
+{
+	GIVEInventory("U",1);
+}

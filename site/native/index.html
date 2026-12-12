@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Pink Valley</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 13px/1.3 system-ui, sans-serif; color: #fff; }
+  canvas { display: block; width: 100vw; height: 100vh; image-rendering: auto; }
+  #hud { position: fixed; left: 8px; top: 6px; white-space: pre; text-shadow: 0 0 3px #000, 0 0 2px #000; pointer-events: none; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; text-align: center; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="msg">Loading…</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

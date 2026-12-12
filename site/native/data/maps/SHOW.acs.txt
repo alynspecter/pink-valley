@@ -1,0 +1,594 @@
+#include "zcommon.acs"
+script 1 OPEN
+{
+ SetMusic("MENTA");
+ SetMusicVolume(1.5);
+ TakeInventory("pibtar",1);
+ TakeInventory("L",10);
+ TakeInventory("U",10);
+ TakeInventory("R",10);
+ TakeInventory("F",10);
+ Sector_SetFade(38,100,100,100);
+ SetFogDensity(38,1000);
+}
+
+script 2 (void)
+{
+  ACS_Execute(9,0);
+  GiveInventory("V",1);
+}
+
+SCRIPT 3 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+
+  if (A + B < 1)
+  {
+	delay(20);
+	Teleport_NoFog(0,0,500);
+	TakeInventory("L",1);
+	SPAWNSPOT("MEDIKIT",61);
+	SPAWNSPOT("BOXSHELL",62);
+	SPAWNSPOT("GREENARMOR",63);
+	SPAWNSPOT("HEALTHBONUS",66);
+	print(s:"\c[YELLOW]/// POLICE ASSAULT IN PROGRESS ///");
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(4,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 4 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+
+  if (A + B + C + D < 1)
+  {
+	Delay(20);
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("HEALTHBONUS",61);
+	SPAWNSPOT("SHELL",62);
+	SPAWNSPOT("LargePISTOLRECHARGE",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MOLOTOVPICK",76);;
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(5,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 5 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+
+  if (A + B + C + D < 1)
+  {
+	Delay(20);
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("HEALTHBONUS",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("CLIP",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SpawnSpotFacing("pacoACORRAZADO",67);
+	SpawnSpotFacing("carropaco",73);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(6,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 6 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+	SetMusic("nomusic");
+	SetLineSpecial(666,80,30);
+	SetMusicVolume(1.0);
+	Delay(30);
+	SETMUSIC("AUY1");
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("medikit",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("CLIP",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MARTILLO",68);
+	SPAWNSPOT("MOLOTOVPICK",76);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacoACORRAZADO",69,202);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(7,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 7 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+	Delay(20);
+	SETMUSIC("AUY2");
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("medikit",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("backpack",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MARTILLO",68);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacoACORRAZADO",69,202);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",77,53);
+	SpawnSpotFacing("pacoacorrazado",65,200);
+    SpawnSpotFacing("pacoacorrazado",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(8,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 8 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+	SetLineSpecial(666,80,31);
+	SetMusic("MENTA");
+	Terminate;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+script 9 (void)
+{
+  if (CheckInventory("V") + CheckInventory("U") > 1)
+  {
+   TakeInventory("V",1);
+   TakeInventory("U",1);
+   ACS_Terminate(3,0);
+   ACS_Terminate(4,0);
+   ACS_Terminate(5,0);
+   ACS_Terminate(6,0);
+   ACS_Terminate(7,0);
+   ACS_Terminate(8,0);
+   ACS_Execute(82,0);
+	   ACS_Execute(82,0);
+	   TERMINATE;
+  }
+  else
+  {
+  SpawnSpotFacing("pacos",34,42);
+  SpawnSpotFacing("pacos",52,53);
+  Thing_SetSpecial(42,229,0,43,0);
+  Thing_SetSpecial(53,229,0,54,0);
+  DELAY(10);
+  ACS_Execute(3,0);
+  TERMINATE;
+  }
+}
+
+script 10 (void)
+{
+  if (CheckInventory("V") + CheckInventory("U") > 1)
+  {
+   TakeInventory("V",1);
+   TakeInventory("U",1);
+   ACS_Terminate(3,0);
+   ACS_Terminate(4,0);
+   ACS_Terminate(5,0);
+   ACS_Terminate(6,0);
+   ACS_Terminate(7,0);
+   ACS_Terminate(8,0);
+   ACS_Execute(82,0);
+	   TERMINATE;
+  }
+  else
+  {
+DELAY(10);
+  TERMINATE;
+  }
+}
+
+script 20 (void)
+   {
+	PlaySound(0,"CASA/PUERTA");
+    Delay(30);
+    Teleport_NoFog(0,0,502);
+	GiveInventory("U",1);
+	ACS_Execute(10,0);
+   }
+
+script 21 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,501);
+Thing_remove(900);
+}
+
+SCRIPT 22 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+
+  if (A + B < 1)
+  {
+	delay(20);
+	Teleport_NoFog(0,0,502);
+	SPAWNSPOT("MEDIKIT",61);
+	SPAWNSPOT("MEDIKIT",70);
+	SPAWNSPOT("BOXSHELL",62);
+	SPAWNSPOT("BOXSHELL",71);
+	SPAWNSPOT("GREENARMOR",63);
+	SPAWNSPOT("GREENARMOR",72);
+	SPAWNSPOT("HEALTHBONUS",66);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("PEATONM",751,753);
+	SpawnSpotFacing("PEATON",752,753);
+	SetActorState(753,"SCRIPT2");
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(23,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 23 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+
+  if (A + B + C + D < 1)
+  {
+	Delay(20);
+	Teleport_NoFog(0,0,503);
+	SPAWNSPOT("HEALTHBONUS",61);
+	SPAWNSPOT("SHELL",62);
+	SPAWNSPOT("LargePISTOLRECHARGE",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MOLOTOVPICK",76);
+	DELAY(10);
+    SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("ACURRUCADOS",754);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(24,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 24 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+
+  if (A + B + C + D < 1)
+  {
+	Delay(20);
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("HEALTHBONUS",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("CLIP",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SpawnSpotFacing("pacoACORRAZADO",67);
+	SPAWNSPOT("MARTILLO",71);
+	SpawnSpotFacing("carropaco",73);
+	SpawnSpot("ellawatch",750,900);
+	DELAY(10);
+	SpawnSpotFacing("PEATONM",79,756);
+	SpawnSpotFacing("PEATON",80,756);
+	SetActorState(756,"SCRIPT3");
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(25,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 25 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+	SetMusic("nomusic");
+	SetMusicVolume(1.0);
+	Delay(30);
+	SETMUSIC("AUY1");
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("medikit",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("CLIP",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MARTILLO",68);
+	SPAWNSPOT("MOLOTOVPICK",76);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacoACORRAZADO",69,202);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",65,200);
+    SpawnSpotFacing("pacos",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(26,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 26 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+	Delay(20);
+	SETMUSIC("AUY2");
+	Teleport_NoFog(0,0,500);
+	SPAWNSPOT("medikit",61);
+	SPAWNSPOT("REV",62);
+	SPAWNSPOT("backpack",63);
+	SPAWNSPOT("ARMORBONUS",66);
+	SPAWNSPOT("MARTILLO",68);
+	DELAY(10);
+	SpawnSpotFacing("personas",75);
+	SpawnSpotFacing("pERROPACO",78,53);
+	SpawnSpotFacing("pacoACORRAZADO",69,202);
+	SpawnSpotFacing("pacos",34,42);
+    SpawnSpotFacing("pacos",52,53);
+	SpawnSpotFacing("pacos",77,53);
+	SpawnSpotFacing("pacoacorrazado",65,200);
+    SpawnSpotFacing("pacoacorrazado",64,201);
+	Thing_SetSpecial(201,229,0,43,0);
+    Thing_SetSpecial(200,229,0,54,0);
+	ACS_Execute(27,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 27 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E < 1)
+  {
+    Teleport_NoFog(0,0,502);
+	Thing_Destroy(0,0);
+	ACS_Execute(28,0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+
+SCRIPT 28 (void)
+{
+  SetMusic("MENTA");
+  SpawnSpotForced("REFLEXIVO",801,802,0);
+  ACS_Execute(29,0);
+}
+
+SCRIPT 29 (VOID)
+{
+ INT A = ThingCount(0,802);
+
+  if (A < 1)
+  {
+	Exit_Normal(0);
+	TERMINATE;
+  }
+  else
+  {
+    DELAY(1);
+  }
+  delay (1);
+  restart;
+}
+script 30 (void)
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+script 31 (void) {
+	Teleport_NoFog(37,270,0);
+	SetMusic("NOMUSIC");
+	Delay(100);
+	SpawnSpot("ellawatch",41,900);
+	Delay(1);
+	Exit_Normal(0);
+}
+
+script 80 (void)
+{
+  Thing_Activate(800);
+   ActivatorSound("pene/pene",1.0);
+}
+
+SCRIPT 82 (VOID)
+{
+ INT A = ThingCount(0,42);
+ INT B = ThingCount(0,53);
+ INT C = ThingCount(0,200);
+ INT D = ThingCount(0,201);
+ INT E = ThingCount(0,202);
+
+  if (A + B + C + D + E > 10)
+  {
+    Thing_Destroy(0,0);
+	DELAY(30);
+	ACS_Execute(83,0);
+	TERMINATE;
+  }
+  else
+  {
+    ACS_Execute(22,0);
+  }
+}
+
+script 83 (void)
+{
+  SpawnSpotFacing("pacos",34,42);
+  SpawnSpotFacing("pacos",52,53);
+  Thing_SetSpecial(42,229,0,43,0);
+  Thing_SetSpecial(53,229,0,54,0);
+  DELAY(10);
+  ACS_Execute(22,0);
+}

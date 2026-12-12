@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 venv/
 CLAUDE.md
+tools/native/node_modules/

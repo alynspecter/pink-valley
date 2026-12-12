@@ -1,0 +1,61 @@
+#include "zcommon.acs"
+
+script "pp" ENTER
+ {
+    TakeInventory("pibtar",1);
+	Sector_ChangeSound(72,"nomusic");
+	SetMusic ("MOON");
+	SetActorProperty(0, APROP_Speed, 0.04);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	Scroll_Texture_Both(1,1000,0,0,0);
+	Scroll_Texture_Both(2,0,1000,0,0);
+	Scroll_Floor(54,0,400,0);
+	ChangeSky("SKY10","SKY10");
+ }
+
+script 3 (void)
+{
+SetActorProperty(0, APROP_Speed, 0);
+Delay(500);
+ChangeSky("NEGROF","NEGROF");
+Teleport_NoFog(0,0,55);
+SetActorProperty(0, APROP_Speed, 0.18);
+SetMusic("NOMUSIC");
+	SpawnSpotFacingForced("ELLAWATCH",70,71);
+	SetActorState(71,"HOLA");
+}
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,41);
+}
+script 5 (void)
+{
+Floor_LowerInstant(72,0,30);
+SetActorProperty(0, APROP_Speed, 0);
+DELAY(20);
+fadeto(0, 0, 0, 1.0, 0.0);
+delay(10);
+Teleport_NoFog(0,0,37);
+		DELAY(300);
+		Exit_Normal(0);
+}
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+script 8 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,51);
+}

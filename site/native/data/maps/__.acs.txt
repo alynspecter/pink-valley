@@ -1,0 +1,396 @@
+#include "zcommon.acs"
+
+script "pp" ENTER
+ {
+	ChangeSky("SKY14","SKY14");
+	SetMusic("VIENTOB");
+	SpawnSpotFacingForced("NOSTALGIA",23,1000);
+	GiveInventory("fridaansie",10);
+	Sector_ChangeSound(17,"none");
+ }
+
+ SCRIPT 1 (void)
+ {
+	 Teleport_NoFog(1,0,0);
+	 SetLineSpecial(2,0);
+	 DELAY(1000);
+	 ACS_Execute(2,0);
+ }
+
+  SCRIPT 2 (void)
+ {
+	 Teleport_NoFog(3,0,0);
+	 ChangeSky("ONIUA0","ONIUA0");
+	 Thing_Remove(31);
+	 GiveInventory("BLOCKWEA",1);
+	 SetWeapon("BLOCKWEA");
+	  PlaySound(5,"MENTALAU",CHAN_BODY,3.0);
+	 DELAY(30);
+	 Autosave();
+	 ACS_Execute(3,0);
+ }
+
+   SCRIPT 3 (void)
+ {
+	 Teleport_NoFog(4,0,0);
+	 ChangeSky("SKY14","SKY14");
+	 TakeInventory("BLOCKWEA",1);
+	 SpawnSpot(RANDOM("BERSERKER","GUSANOBENIGNO"),30,0,0);
+	 SETMUSIC("SCREAM");
+	 SetMusicVolume(0.7);
+	 ACS_Execute(4,0);
+ }
+
+ script 4 (void)
+ {
+   SpawnSpotFacingForced("CABEZAG",7,500);
+   ACS_Execute(5,0);
+ }
+
+ SCRIPT 5 (VOID)
+ {
+	 IF (CheckInventory("W") == 1)
+	 {
+		 SpawnSpotFacingForced("DIVA",8,500);
+		 SpawnSpotFacingForced("mutilados",6,500);
+		 SpawnSpotFacingForced("flagelo",13,501);
+		 SpawnSpotFacingForced("idola",11,500);
+		 ACS_Execute(10,0);
+	 }
+	 else
+	 {
+         SpawnSpotFacingForced("SEXUALASSA",8,500);
+		 SpawnSpotFacingForced("CUADRUPEDO",6,500);
+		 ACS_Execute(10,0);
+	 }
+ }
+
+ SCRIPT 6 (VOID)
+ {
+	 IF (CheckInventory("W") == 1)
+	 {
+		 SpawnSpotFacingForced("mutilados",6,500);
+		 SpawnSpotFacingForced("CUADRUPEDO",9,500);
+		 SpawnSpotFacingForced("big",8,500);
+		 SpawnSpotFacingForced("idola",11,500);
+		 SpawnSpotFacingForced("idola",48,500);
+		 SpawnSpotFacingForced("flagelo",13,501);
+		 SpawnSpotFacingForced("matriarca",42,500);
+		 SpawnSpotFacingForced("bipeda",49,500);
+		 ACS_Execute(11,0);
+	 }
+	 else
+	 {
+         SpawnSpotFacingForced("mutilados",6,500);
+		 SpawnSpotFacingForced("cabezashe",9,500);
+		 SpawnSpotFacingForced("mutilados",12,500);
+		 SpawnSpotFacingForced("fluid",50,500);
+		 SpawnSpotFacingForced("matriarca",10,500);
+		 SpawnSpotFacingForced("sexualassa",19,500);
+		 ACS_Execute(11,0);
+	 }
+ }
+
+ SCRIPT 7 (VOID)
+ {
+	 IF (CheckInventory("W") == 1)
+	 {
+		 SpawnSpotFacingForced("mutilados",6,500);
+		 SpawnSpotFacingForced("diva",8,500);
+		 SpawnSpotFacingForced("mutilados",11,500);
+		 SpawnSpotFacingForced("bipeda",12,500);
+		 SpawnSpotFacingForced("matriarca",13,500);
+		 SpawnSpotFacingForced("idola",44,500);
+		 SpawnSpot("medikit",46,0,0);
+		 SpawnSpot("greenarmor",51,0,0);
+	 }
+	 else
+	 {
+		 SpawnSpotFacingForced("mutilados",6,500);
+		 SpawnSpotFacingForced("mutilados",9,500);
+		 SpawnSpotFacingForced("matriarca",8,500);
+		 SpawnSpotFacingForced("mutilados",11,500);
+		 SpawnSpotFacingForced("sexualassa",45,500);
+         SpawnSpotFacingForced("fluid",50,500);
+		 SpawnSpotFacingForced("cabezag",13,500);
+		 SpawnSpot("medikit",46,0,0);
+		 SpawnSpot("greenarmor",51,0,0);
+	 }
+ }
+
+
+  SCRIPT 8 (void)
+ {
+	 Teleport_NoFog(3,0,0);
+	 ChangeSky("ONIUA0","ONIUA0");
+	 GiveInventory("BLOCKWEA",1);
+	 SetWeapon("BLOCKWEA");
+	 PlaySound(5,"MENTALAU",CHAN_BODY,3.0);
+	 DELAY(20);
+	 Teleport_NoFog(4,0,0);
+	 ChangeSky("SKY14","SKY14");
+	 TakeInventory("BLOCKWEA",1);
+	 ACS_Execute(6,0);
+ }
+
+   SCRIPT 9 (void)
+ {
+	 Teleport_NoFog(3,0,0);
+	 ChangeSky("ONIUA0","ONIUA0");
+	 GiveInventory("BLOCKWEA",1);
+	 SetWeapon("BLOCKWEA");
+	 PlaySound(5,"MENTALAU",CHAN_BODY,3.0);
+	 DELAY(20);
+	 Teleport_NoFog(37,0,0);
+	 ChangeSky("SKY14","SKY14");
+	 TakeInventory("BLOCKWEA",1);
+	 SetLineSpecial(18,80,12);
+	 SpawnSpotFacingForced("MNERVIOSB",39,0);
+	 ACS_Execute(7,0);
+ }
+
+  SCRIPT 10 (VOID)
+ {
+	 IF (ThingCount(0,500) == 0)
+	 {
+		 ACS_Execute(8,0);
+		 terminate;
+	 }
+	 else
+	 {
+         DELAY(10);
+	 }
+	 RESTART;
+ }
+
+   SCRIPT 11 (VOID)
+ {
+	 IF (ThingCount(0,500) == 0)
+	 {
+		 Floor_LowerToLowest(14,500);
+		ACS_Execute(9,0);
+		terminate;
+	 }
+	 else
+	 {
+         DELAY(10);
+	 }
+	 RESTART;
+ }
+
+ script 12 (void)
+ {
+   Floor_RaiseToNearest(17,1000);
+   setmusic("nomusic");
+   SpawnSpotFacingForced("mutilados",15,500);
+   SpawnSpotFacingForced("bipeda",16,500);
+   SpawnSpotFacingForced("babosa",20,500);
+ }
+
+ script 13 (void)
+ {
+   SetActorProperty(0, APROP_Speed, 0.20);
+   SetActorProperty(0, APROP_JumpZ, 0.0);
+   ACS_Execute(100,0);
+ }
+
+script 30 (void)
+{
+	FadeTo(0,0,0,1.0,0.02);
+	DELAY(50);
+	ACS_Execute(13,0);
+	FadeTo(0,0,0,1.0,01.0);
+	CancelFade();
+	Teleport_NoFog(26,0,0);
+}
+
+ script 15 (void)
+ {
+   Teleport_NoFog(21,0,0);
+   SetMusicVolume(0.7);
+   FadeTo(0,0,0,1.0,10);
+   GiveInventory("BLOCKWEA",1);
+   SetWeapon("blockwea");
+   SetActorProperty(0, APROP_Speed, 0.0);
+   SetActorProperty(0, APROP_JumpZ, 0.0);
+   DELAY(500);
+   SetMusic("un bacio");
+   delay(500);
+   Teleport_NoFog(22,270,34);
+   Thing_Remove(500);
+   FadeTo(0,0,0,1.0,10);
+   CancelFade();
+   ACS_Execute(14,0);
+ }
+
+script 14 (void)
+{
+	SetActorProperty(0, APROP_Speed, 0.02);
+}
+
+SCRIPT 16 (VOID)
+{
+	SpawnSpotFacing("MUTILADOS",24,500);
+    setmusic("nomusic");
+	DELAY(100);
+	SetMusic("HAPPMBF");
+	SetMusicVolume(1.0);
+	ACS_Execute(17,0);
+}
+
+   SCRIPT 17 (VOID)
+ {
+	 IF (ThingCount(0,500) == 0)
+	 {
+       SpawnSpotFacing("MUTILADOS",25,500);
+	   ACS_Execute(18,0);
+		terminate;
+	 }
+	 else
+	 {
+         DELAY(10);
+	 }
+	 RESTART;
+ }
+
+   SCRIPT 18 (VOID)
+ {
+	 IF (ThingCount(0,500) == 0)
+	 {
+	   SpawnSpotFacing("MUTILADOS",41,500);
+	   SpawnSpotFacing("SIRENA",27,666);
+	   ACS_Execute(19,0);
+	   ACS_Execute(24,0);
+		terminate;
+	 }
+	 else
+	 {
+         DELAY(10);
+	 }
+	 RESTART;
+ }
+
+   SCRIPT 19 (VOID)
+ {
+	 IF (CheckActorInventory(666,"W") == 1)
+	 {
+	   Thing_Remove(1000);
+       SETMUSIC("ADIOS");
+	   SetMusicVolume(0.8);
+	   ACS_Execute(20,0);
+	   ACS_Execute(21,0);
+		terminate;
+	 }
+	 else
+	 {
+         DELAY(10);
+	 }
+	 RESTART;
+ }
+
+ script 20 (void)
+{
+    while(GetActorProperty(0, APROP_Health) > 0)
+        Delay(1);
+
+    Exit_Secret(0);
+}
+
+ script 21 (void)
+{
+    wHILE(GetActorProperty(666, APROP_Health) > 0)
+        Delay(1);
+
+    SETMUSIC("NOMUSIC");
+	ACS_Terminate(24,0);
+	Thing_Destroy(0,1,0);
+	SpawnSpotFacingForced("CAJALLAVEA",666,0);
+	delay(10);
+	Thing_Destroy(0,1,0);
+}
+
+script 22 (void)
+{
+   SetActorProperty(0, APROP_Speed, 0.0);
+   SetActorProperty(0, APROP_JumpZ, 0.0);
+   delay(100);
+   PlaySound(0,"CASA/PUERTA");
+   Delay(30);
+   Teleport_NoFog(28,0,0);
+   ACS_Execute(16,0);
+   TakeInventory("blockwea",1);
+   Autosave();
+   delay(40);
+   SetActorProperty(0, APROP_Speed, 0.80);
+   SetActorProperty(0, APROP_JumpZ, 8.0);
+}
+
+script 23 (void)
+{
+   if (CheckInventory("yellowcard") == 1 || CheckInventory("CAJALLAVEA") == 1)
+   {
+   PlaySound(0,"CASA/PUERTA");
+   Delay(30);
+   Exit_Normal(0);
+   }
+   else
+   {
+	   delay(10);
+   }
+}
+
+SCRIPT 24 (VOID)
+{
+	  IF (ThingCount(0,500) == 0)
+	  {
+		  SpawnSpotFacing("MUTILADOS",41,555);
+		  TERMINATE;
+	  }
+	  else
+	  {
+		  DELAY(10);
+	  }
+	  RESTART;
+}
+
+script 26 (void) {
+	GiveInventory("FUEL",50);
+	GiveInventory("METRAAMMO",150);
+	GiveInventory("SHOTAMMO",20);
+	GiveInventory("REV",6);
+	GiveInventory("PISTOLAMMO",50);
+	GiveInventory("GASS",80);
+	GiveInventory("CUCHI",5);
+	GiveInventory("GRANADE",5);
+	GiveInventory("MOLOTOVPICK",5);
+	GiveInventory("GRLAMMO",5);
+}
+
+script 27 (void) {
+	IF (CheckActorInventory(666,"W") == 0)
+	{
+		Teleportother(666,28,0);
+		terminate;
+	}
+	else
+	{
+       delay(10);
+	   terminate;
+	}
+}
+
+   SCRIPT 100 (VOID)
+ {
+	 INT A = GetActorProperty(0,APROP_Health);
+
+	 If (A <= 30)
+	 {
+		 ACS_Execute(15,0);
+		 TERMINATE;
+	 }
+	  ELSE
+	 {
+		 DELAY(1);
+	 }
+	 RESTART;
+ }

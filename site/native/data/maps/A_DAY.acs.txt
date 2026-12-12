@@ -1,0 +1,79 @@
+#include "zcommon.acs"
+
+script "ChangeTrack" ENTER
+ {
+	ChangeSky("blanco","blanco");
+	SetActorProperty(0, APROP_Speed, 0.10);
+	SetActorProperty(0, APROP_JumpZ, 0);
+	GiveInventory("BLOCKWEA2",1);
+	TakeInventory("CAJALLAVEA",1);
+	TakeInventory("BLOCKWEA",1);
+	SetWeapon("BLOCKWEA2");
+	DELAY(10);
+	GiveInventory("CAJALLAVEESPECIAL",1);
+ }
+script 3 (void)
+{
+SetActorProperty(0, APROP_Speed, 0);
+Delay(100);
+Exit_Normal(0);
+}
+script 4 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,41);
+}
+script 5 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,37);
+}
+script 6 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,46);
+}
+script 7 (void)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(0,0,44);
+}
+script 8 (void)
+{
+if (CheckInventory("yellowCARD") > 0)
+{
+PlaySound(0,"CASA/PUERTA");
+Delay(30);
+Teleport_NoFog(1,180,0);
+SetMusic("terror");
+SetMusicVolume(1.0);
+}
+	 ELSE
+		{
+	    ActivatorSound("CASA/PUERTAC",100);
+		}
+
+}
+script 9 (void) {
+	ActivatorSound("CASA/PUERTAC",100);
+    Floor_LowerToLowest(2,200);
+}
+script 10 (void) {
+	SetLineSpecial(3,80,11,0);
+}
+script 11 (void) {
+	SetLineSpecial(3,0);
+	ActivatorSound("caja/caja",1.0);
+	SpawnSpot("cajadino",4,5,0);
+	SetLineSpecial(6,80,12,0);
+}
+script 12 (void) {
+	SetMusic("nomusic");
+	Thing_Destroy(5,true);
+	delay(200);
+	Exit_Normal(0);
+}
