@@ -132,6 +132,8 @@ function splitArgs(s) {
   return out;
 }
 
+const MULTI = new Set(['player.startitem', 'player.weaponslot', 'dropitem', 'damagefactor', 'painchance']);
+
 // ---- properties block (DECORATE body minus States, or ZScript Default) -------------
 function parseProps(text, zscript) {
   const props = {}; const flags = {};
@@ -152,7 +154,9 @@ function parseProps(text, zscript) {
       if (key === 'monster') { Object.assign(flags, { shootable: true, countkill: true, solid: true, canpushwalls: true, canusewalls: true, activatemcross: true, canpass: true, ismonster: true }); continue; }
       if (key === 'projectile') { Object.assign(flags, { noblockmap: true, nogravity: true, dropoff: true, missile: true, activateimpact: true, activatepcross: true, noteleport: true }); continue; }
       if (key === 'clearflags') continue;
-      props[key] = val ? splitArgs(val).map((v) => v.replace(/^"(.*)"$/s, '$1')) : [];
+      const v = val ? splitArgs(val).map((v) => v.replace(/^"(.*)"$/s, '$1')) : [];
+      if (MULTI.has(key)) (props[key + '#all'] || (props[key + '#all'] = [])).push(v);
+      props[key] = v;
     }
   }
   return { props, flags };

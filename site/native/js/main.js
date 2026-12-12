@@ -12,6 +12,7 @@ import { Specials } from './specials.js';
 import { ACSVM } from './acs.js';
 import { Hud } from './hud.js';
 import { Actions } from './actions.js';
+import { WeaponRenderer } from './weapon.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -68,6 +69,9 @@ async function boot() {
   world.hud = new Hud($('overlay'));
   world.acs = new ACSVM(world, map.acs);
   world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
+  world.loadClassSprites = (info) => { const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
+  const wr = new WeaponRenderer(gl, compile, sprites); r.weaponRenderer = wr;
+  player.giveStartItems();
   world.acs.startOpen(); world.acs.startEnter(pmo);
   phys.checkPosition(pmo, px, py); pmo.floorz = phys.tmfloorz; pmo.ceilingz = phys.tmceilingz;
   if (pz === null) pmo.z = pmo.floorz;
@@ -86,8 +90,12 @@ async function boot() {
     try { await canvas.requestPointerLock({ unadjustedMovement: true }); }
     catch { try { await canvas.requestPointerLock(); } catch { /* not allowed here: drag-to-look */ } }
   };
-  canvas.addEventListener('mousedown', (e) => { dragging = true; lockMouse(); e.preventDefault(); });
-  addEventListener('mouseup', () => { dragging = false; });
+  const buttons = new Set();
+  canvas.addEventListener('mousedown', (e) => { if (document.pointerLockElement === canvas) buttons.add(e.button); else { dragging = true; lockMouse(); } e.preventDefault(); });
+  addEventListener('mouseup', (e) => { dragging = false; buttons.delete(e.button); });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => { player.weapons.cycle(e.deltaY > 0 ? 1 : -1); e.preventDefault(); }, { passive: false });
+  addEventListener('keydown', (e) => { const n = /^Digit(\d)$/.exec(e.code); if (n) player.slotKey(+n[1]); if (e.code === 'KeyQ') player.weapons.cycle(1); });
   addEventListener('blur', () => { dragging = false; keys.clear(); });
   const SENS = 0.0022;
   addEventListener('mousemove', (e) => {
@@ -101,6 +109,7 @@ async function boot() {
     forward: (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0),
     side: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
     run: keys.has('ShiftLeft') || keys.has('ShiftRight'), jump: keys.has('Space'), use: keys.has('KeyE'),
+    fire: buttons.has(0) || keys.has('ControlLeft') || keys.has('ControlRight'), alt: buttons.has(2),
     up: keys.has('Space'), down: keys.has('KeyC'),
   });
 

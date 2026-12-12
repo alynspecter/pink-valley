@@ -1,5 +1,6 @@
 // Player: Doom ticcmd-style input -> thrust, physics per 35 Hz tic,
 // view height with bob, smooth camera interpolation between tics.
+import { Weapons } from './weapon.js';
 const DEG = Math.PI / 180;
 
 export class Player {
@@ -15,6 +16,17 @@ export class Player {
     this.viewHeight = this.viewHeightDef;
     this.prev = { x: actor.x, y: actor.y, z: this.viewz };
     this.noclip = false;
+    this.weapons = new Weapons(this);
+    this.onGive = (info) => { if (info.isA('weapon')) { world.loadClassSprites?.(info); this.weapons.give(info); } };
+    this.onTake = (cls) => this.weapons.take(cls);
+    this.setWeapon = (name) => { const i = world.db.get(name); if (!i || !actor.inv.has(i.name)) return false; return this.weapons.select(i); };
+    this.slots = (actor.info.props['player.weaponslot#all'] || []).reduce((m, [n, ...ws]) => (m[+n] = ws.map((w) => w.toLowerCase()), m), {});
+  }
+  giveStartItems() { for (const [cls, n] of this.mo.info.props['player.startitem#all'] || []) this.world.giveInv(this.mo, cls, +(n || 1)); }
+  slotKey(n) {
+    const list = (this.slots[n] || []).filter((w) => this.mo.inv.has(w)); if (!list.length) return;
+    const cur = this.weapons.pending?.name || this.weapons.weapon?.name; const i = list.indexOf(cur);
+    this.weapons.select(this.world.db.get(list[(i + 1) % list.length]));
   }
 
   // cmd: {forward:-1..1, side:-1..1, run, jump, use, fly:{up,down}}
@@ -34,6 +46,7 @@ export class Player {
       if (cmd.up) a.z += 12; if (cmd.down) a.z -= 12;
       a.sector = this.world.level.sectorAt(a.x, a.y);
       this.viewz = a.z + this.viewHeight;
+      this.weapons.tick(cmd);
       return;
     }
     if (cmd.jump && onGround && this.jumpTics <= 0) { a.vz = this.jumpZ; this.jumpTics = 18; }
@@ -43,6 +56,7 @@ export class Player {
     P.zMovement(a);
     // stepped up: squish the view and let it recover (P_ZMovement)
     if (onGround && a.z > oz && a.z - oz <= 24 && a.vz <= 0) { this.viewHeight -= a.z - oz; this.deltaViewHeight = (this.viewHeightDef - this.viewHeight) / 8; }
+    this.weapons.tick(cmd);
     if (cmd.use && !this.useHeld) this.use();
     this.useHeld = cmd.use;
     this.calcHeight(onGround);

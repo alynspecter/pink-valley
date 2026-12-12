@@ -238,9 +238,10 @@ W.radiusAttack = function (spot, source, dmg, dist, flags = 1, fulldist = 0) {
   const baseDamage = W.damage;
   W.damage = function (t, source, amount, type = 'None', force) {
     if (!t.alive || t.health <= 0) return;
-    const factor = t.info.props.damagefactor;
-    if (factor && factor.length >= 2 && String(factor[0]).toLowerCase() === String(type).toLowerCase()) amount *= parseFloat(factor[1]);
-    else if (factor && factor.length === 1) amount *= parseFloat(factor[0]);
+    for (const f of t.info.props['damagefactor#all'] || []) {
+      if (f.length >= 2 && String(f[0]).toLowerCase() === String(type).toLowerCase()) { amount *= parseFloat(f[1]); break; }
+      if (f.length === 1) amount *= parseFloat(f[0]);
+    }
     baseDamage.call(this, t, source, Math.floor(amount), type, force);
     if (!t.alive || t.health <= 0) { if (t.health <= 0 && t.countedKill) this.kills = (this.kills || 0) + 1; return; }
     if (t.flags.ismonster && source && source !== t && !t.flags.friendly) { if (!t.target || t.threshold <= 0) { t.target = source.flags?.missile ? source.target : source; t.threshold = 100; } t.flags.ambush = false; }

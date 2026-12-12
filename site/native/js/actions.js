@@ -117,9 +117,9 @@ export class Actions {
   }
 
   // Run the action of a state; returns a state id to jump to, or undefined.
-  run(a, st) {
+  run(a, st, ctx = null) {
     const act = st.action;
-    const prev = this.cur; this.cur = a; this.jump = undefined;
+    const prev = this.cur, prevCtx = this.ctx; this.cur = a; this.ctx = ctx; this.jump = undefined;
     try {
       if (act.code !== undefined) {
         const f = act._f === undefined ? (act._f = compile(act.code, false)) : act._f;
@@ -137,7 +137,7 @@ export class Actions {
       const k = (act.fn || act.code || '').slice(0, 60);
       if (!this.errs.has(k)) { this.errs.add(k); console.warn('action error in', a.cls, k, e.message); }
       return undefined;
-    } finally { this.cur = prev; }
+    } finally { this.cur = prev; this.ctx = prevCtx; }
   }
 
   toState(a, r) {
@@ -149,14 +149,15 @@ export class Actions {
   }
   findState(a, label) {
     if (typeof label === 'number') { // A_Jump with an offset: relative to the current state
-      return label > 0 ? this.W.db.states[a.state] && a.state + label : -1;
+      const o = this.ctx || a; return label > 0 ? o.state + label : -1;
     }
+    const o = this.ctx || a;
     label = String(label);
-    if (/^\d+$/.test(label)) return a.state + +label;
+    if (/^\d+$/.test(label)) return o.state + +label;
     const db = this.W.db;
-    const id = db.resolveGoto(db.states[a.state]?.owner || a.cls, label);
+    const id = db.resolveGoto(db.states[o.state]?.owner || o.info?.name || a.cls, label);
     if (id >= 0) return id;
-    return a.info.label(label);
+    return (o.info || a.info).label(label);
   }
   missing(fn) { if (!this.miss) this.miss = new Set(); const k = fn.toLowerCase(); if (!this.miss.has(k)) { this.miss.add(k); console.warn('action not implemented:', fn); } }
 
@@ -211,7 +212,6 @@ export class Actions {
       for (const t of this.W.actors) { if (!t.alive || t === a || !(t.cls === cls || t.info.isA(cls))) continue; if (!(flags & 1024) && t.health <= 0 && t.flags.ismonster) continue; if (this.dist3(a, t) <= d) n++; }
       if (flags & 2 ? n <= count : n >= count) return this.findState(a, label);
     },
-    a_jumpifnoammo(a, label) { return undefined; },
     a_countdown(a) { if (--a.reactionTime <= 0) { this.W.kill(a, null, 'None'); } },
     resolvestate(a, label) { return label === null || label === 0 ? null : { state: this.findState(a, label) }; },
     state(a, label) { return { state: this.findState(a, label) }; },
@@ -369,8 +369,9 @@ export class Actions {
     a_soundpitch() {}, a_soundvolume(a, chan, vol) { this.W.audio?.soundVolume(a, chan, vol); },
 
     // weapons (player sprites) — handled by the weapon system when present
-    a_weaponready(a, f) { this.W.player?.weaponReady?.(f); }, a_lower(a, s) { return this.W.player?.lower?.(s); }, a_raise(a, s) { return this.W.player?.raise?.(s); },
-    a_refire(a, label) { return this.W.player?.refire?.(label); }, a_clearrefire() {}, a_gunflash(a, label) { this.W.player?.gunFlash?.(label); },
+    a_weaponready(a, f) { a.player?.weapons.weaponReady(f); }, a_lower(a, s) { return a.player?.weapons.lower(s); }, a_raise(a, s) { return a.player?.weapons.raise(s); },
+    a_refire(a, label) { return a.player?.weapons.refireCheck(label); }, a_clearrefire(a) { if (a.player) a.player.weapons.refire = 0; }, a_gunflash(a, label) { a.player?.weapons.gunFlash(label); },
+    a_jumpifnoammo(a, label) { const w = a.player?.weapons.weapon; if (!w) return; const am = w.props['weapon.ammotype']?.[0]; const use = this.W.db.num(w, 'weapon.ammouse', 1); if (am && this.W.countInv(a, am) < use) return this.findState(a, label); },
     a_checkreload() {}, a_openshotgun2(a) { this.sound(a, 'weapons/sshoto'); }, a_loadshotgun2(a) { this.sound(a, 'weapons/sshotl'); }, a_closeshotgun2(a) { this.sound(a, 'weapons/sshotc'); },
     a_cposrefire(a) { if (this.rnd(256) < 40) return; const t = a.target; if (!t || t.health <= 0 || !this.sight(a, t)) return a.info.label('see'); },
   };
