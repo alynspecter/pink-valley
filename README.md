@@ -8,14 +8,17 @@ site/                  <- this folder is the website
   engine/              GZDoom wasm build (from ZDoomWeb, GPL v3) + default gzdoom.ini
   data/                game data, built by tools/build_assets.py
   manifest.json        file sizes + hashes (cache keys), built by tools/make_manifest.py
-tools/                 asset pipeline
-.github/workflows/     GitHub Pages deploy
+tools/                 asset pipeline; tools/engine/ = engine patches
+.github/workflows/     GitHub Pages deploy + cloud engine build
 ```
 
 ## How it is optimized for low-end Chromebooks
 - **Smaller download:** 149 MB in total, against about 240 MB for the desktop files. Music is re-encoded from MP3 to Ogg Vorbis (109 → 43 MB). The 31 unused Freedoom maps are stripped (21.7 → 8.8 MB). 99 unreferenced duplicate model files are dropped. Model textures are capped at 512 px, which also saves GPU memory, and all PNGs are recompressed losslessly.
 - **Downloads once:** every file is kept in the browser's Cache Storage, keyed by content hash. Later launches start in a couple of seconds, even offline. After an update, only the files that changed download again.
 - **Graphics presets:** Potato renders the 3D view at 50% resolution, with no dynamic lights, no texture filtering, few decals, 16 sound channels, no sprite shadows and no reflections. It also turns on the engine's low-memory vertex buffers and turns off the mod's gibs by default. Chromebooks and machines with ≤4 GB RAM get Potato automatically. Low, Medium, High and "Custom" (keep in-game settings) are also offered.
+- **Faster engine build** (`tools/engine/patch_engine.py`, built in the cloud by `.github/workflows/build-engine.yml`). It is compiled with `-O3` and WASM SIMD. Exceptions are native WebAssembly exceptions instead of emulated ones, which removes about 2,000 JS round trips per frame. Unused profiling clocks are compiled out. The renderer skips redundant per-draw texture-sampler, uniform, vertex-attribute and polygon-offset calls.
+- **No GPU stalls:** GZDoom reads GL state back once per frame when presenting. In a browser each read is a synchronous wait on the GPU. The launcher records that state as it is set and answers those reads itself (`shadowGl` in `app.js`), so the CPU and GPU work in parallel. This cut the engine's CPU time per frame from about 8 ms to about 2.5 ms in testing. `r_ticstability` (a busy-wait meant for desktop builds) is also turned off.
+- **Software-rendering warning:** if the browser has hardware acceleration off and is drawing WebGL on the CPU, the launcher says so and explains how to turn it back on.
 - **Lean page:** no frameworks, a single-threaded engine (no SharedArrayBuffer or COOP/COEP headers, so it works on GitHub Pages), and files are streamed into one preallocated buffer each, so the browser never holds two copies.
 
 ## Hosting on GitHub Pages
@@ -39,7 +42,10 @@ Options: `--music-q 0` gives smaller music (about 64 kbps), `--max-skin 256` giv
 ```powershell
 python -m http.server 8765 --directory site
 ```
-Then open http://localhost:8765. Opening `index.html` straight from disk won't work, because the page has to be served over HTTP. For testing, `?args=...` appends GZDoom command-line arguments.
+Then open http://localhost:8765. Opening `index.html` straight from disk won't work, because the page has to be served over HTTP. For testing, `?args=...` appends GZDoom command-line arguments. `?prof` exposes `pvProf()` in the console, which reports engine CPU ms per frame and the hottest calls.
+
+## Rebuilding the engine
+On GitHub, open **Actions → Build engine → Run workflow**. Copy `gzdoom.js`, `gzdoom.wasm` and `gzdoom.data` from the run's `engine` artifact into `site/engine/`, then run `python tools/make_manifest.py`. No local toolchain or Docker is needed.
 
 ## Licenses
 See `site/CREDITS.md`. The engine is GPL v3, and its source is at https://github.com/nbarkhina/ZDoomWeb. Freedoom is BSD. The Pink Valley's content belongs to its author.

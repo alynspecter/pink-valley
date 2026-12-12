@@ -182,13 +182,134 @@
     const p = PRESETS[q];
     const args = [];
     for (const [k, v] of Object.entries(p.cvars)) args.push('+' + k, String(v));
+    // r_ticstability busy-waits on frames without a game tic for as long as the
+    // last tic took ("smoothing" meant for multi-threaded desktop builds). In the
+    // single-threaded browser build that is pure wasted frame time, so always off.
+    args.push('+r_ticstability', '0');
     const gore = $('gore').checked;
     args.push('+set', 'explodey', gore ? '1' : '0');
     args.push('+vid_fps', $('fps').checked ? '1' : '0');
     return { args, lowmem: p.lowmem };
   }
 
+  // ?prof: count JS<->wasm import calls per frame (debugging aid).
+  function instrument(imports) {
+    const counts = {};
+    const env = imports.env;
+    for (const k of Object.keys(env)) {
+      const f = env[k];
+      if (typeof f !== 'function') continue;
+      counts[k] = 0;
+      env[k] = function () { counts[k]++; return f.apply(this, arguments); };
+    }
+    // Time every animation-frame callback (the engine's main loop runs in one).
+    let frames = 0, busy = 0, worst = 0;
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf((t) => {
+      const s = performance.now();
+      try { cb(t); } finally {
+        const d = performance.now() - s;
+        busy += d; if (d > worst) worst = d; frames++;
+      }
+    });
+    window.pvProf = () => {
+      const n = Math.max(1, frames);
+      const top = Object.entries(counts).filter((e) => e[1]).sort((a, b) => b[1] - a[1]).slice(0, 12)
+        .map(([k, v]) => k + ': ' + Math.round(v / n) + '/frame');
+      const out = { cpuMsPerFrame: +(busy / n).toFixed(2), worstMs: +worst.toFixed(1), frames, calls: top };
+      for (const k in counts) counts[k] = 0;
+      frames = 0; busy = 0; worst = 0;
+      return out;
+    };
+  }
+
+  // ---- GL state shadow ---------------------------------------------------
+  // GZDoom reads GL state back (glGetIntegerv / glGetBooleanv) once per frame
+  // when it presents the image. In a browser every such read is a synchronous
+  // round trip to the GPU process that waits for all queued GPU work, so the CPU
+  // and GPU can never overlap. We record the state as it is set and answer those
+  // queries from the record instead. Anything not tracked here goes to WebGL.
+  function shadowGl(gl) {
+    const G = WebGL2RenderingContext;
+    const caps = new Map([[G.BLEND, false], [G.SCISSOR_TEST, false], [G.DEPTH_TEST, false],
+      [G.CULL_FACE, false], [G.STENCIL_TEST, false], [G.POLYGON_OFFSET_FILL, false], [G.DITHER, true]]);
+    const st = {
+      unit: 0, tex2d: [], samplers: [], program: null, drawFb: null, readFb: null,
+      eqRgb: G.FUNC_ADD, eqA: G.FUNC_ADD, srcRgb: G.ONE, srcA: G.ONE, dstRgb: G.ZERO, dstA: G.ZERO,
+      clearStencil: 0, clearDepth: 1,
+    };
+    const wrap = (name, after) => {
+      const f = gl[name].bind(gl);
+      gl[name] = function () { const r = f.apply(null, arguments); after.apply(null, arguments); return r; };
+    };
+    wrap('enable', (c) => { if (caps.has(c)) caps.set(c, true); });
+    wrap('disable', (c) => { if (caps.has(c)) caps.set(c, false); });
+    wrap('activeTexture', (u) => { st.unit = u - G.TEXTURE0; });
+    wrap('bindTexture', (t, tex) => { if (t === G.TEXTURE_2D) st.tex2d[st.unit] = tex; });
+    wrap('deleteTexture', (tex) => { if (tex) st.tex2d.forEach((x, i) => { if (x === tex) st.tex2d[i] = null; }); });
+    wrap('bindSampler', (u, s) => { st.samplers[u] = s; });
+    wrap('deleteSampler', (s) => { if (s) st.samplers.forEach((x, i) => { if (x === s) st.samplers[i] = null; }); });
+    wrap('useProgram', (p) => { st.program = p; });
+    wrap('bindFramebuffer', (t, fb) => {
+      if (t === G.FRAMEBUFFER || t === G.DRAW_FRAMEBUFFER) st.drawFb = fb;
+      if (t === G.FRAMEBUFFER || t === G.READ_FRAMEBUFFER) st.readFb = fb;
+    });
+    wrap('deleteFramebuffer', (fb) => { if (fb) { if (st.drawFb === fb) st.drawFb = null; if (st.readFb === fb) st.readFb = null; } });
+    wrap('blendEquation', (m) => { st.eqRgb = st.eqA = m; });
+    wrap('blendEquationSeparate', (a, b) => { st.eqRgb = a; st.eqA = b; });
+    wrap('blendFunc', (s, d) => { st.srcRgb = st.srcA = s; st.dstRgb = st.dstA = d; });
+    wrap('blendFuncSeparate', (sr, dr, sa, da) => { st.srcRgb = sr; st.dstRgb = dr; st.srcA = sa; st.dstA = da; });
+    wrap('clearStencil', (v) => { st.clearStencil = v; });
+    wrap('clearDepth', (v) => { st.clearDepth = v; });
+    const nul = (x) => (x === undefined ? null : x);
+    const answers = {
+      [G.ACTIVE_TEXTURE]: () => G.TEXTURE0 + st.unit,
+      [G.TEXTURE_BINDING_2D]: () => nul(st.tex2d[st.unit]),
+      [G.SAMPLER_BINDING]: () => nul(st.samplers[st.unit]),
+      [G.CURRENT_PROGRAM]: () => st.program,
+      [G.FRAMEBUFFER_BINDING]: () => st.drawFb, // == DRAW_FRAMEBUFFER_BINDING
+      [G.READ_FRAMEBUFFER_BINDING]: () => st.readFb,
+      [G.BLEND_EQUATION_RGB]: () => st.eqRgb,
+      [G.BLEND_EQUATION_ALPHA]: () => st.eqA,
+      [G.BLEND_SRC_RGB]: () => st.srcRgb,
+      [G.BLEND_SRC_ALPHA]: () => st.srcA,
+      [G.BLEND_DST_RGB]: () => st.dstRgb,
+      [G.BLEND_DST_ALPHA]: () => st.dstA,
+      [G.STENCIL_CLEAR_VALUE]: () => st.clearStencil,
+      [G.DEPTH_CLEAR_VALUE]: () => st.clearDepth,
+    };
+    const realGet = gl.getParameter.bind(gl);
+    gl.getParameter = (p) => {
+      const a = answers[p];
+      if (a) return a();
+      if (caps.has(p)) return caps.get(p);
+      return realGet(p);
+    };
+    const realIs = gl.isEnabled.bind(gl);
+    gl.isEnabled = (c) => (caps.has(c) ? caps.get(c) : realIs(c));
+    if (/[?&]glcheck/.test(location.search)) { // debug: compare the shadow with real GL
+      window.pvGlCheck = () => {
+        const bad = [];
+        for (const k in answers) { const v = answers[k](), r = realGet(+k); if (v !== r) bad.push([+k, v, r]); }
+        caps.forEach((v, k) => { const r = realIs(k); if (v !== r) bad.push([k, v, r]); });
+        return bad;
+      };
+    }
+    return gl;
+  }
+
+  function installGlShadow(canvas) {
+    if (/[?&]glshadow=0/.test(location.search)) return;
+    const orig = HTMLCanvasElement.prototype.getContext;
+    canvas.getContext = function (type, attrs) {
+      const gl = orig.call(this, type, attrs);
+      if (gl && type === 'webgl2' && !gl.__pvShadow) { gl.__pvShadow = true; shadowGl(gl); }
+      return gl;
+    };
+  }
+
   function bootEngine() {
+    installGlShadow($('canvas'));
     return new Promise((resolve, reject) => {
       window.Module = {
         noInitialRun: true,
@@ -202,6 +323,7 @@
           return b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer;
         },
         instantiateWasm: (imports, receive) => {
+          if (/[?&]prof\b/.test(location.search)) instrument(imports);
           const viaBytes = (bytes) => WebAssembly.instantiate(bytes, imports).then((r) => receive(r.instance));
           const p = wasmResponse
             ? WebAssembly.instantiateStreaming(wasmResponse, imports).then((r) => receive(r.instance))
@@ -352,7 +474,25 @@
     $('gore').checked = store.get('gore-' + q, def === null ? true : def);
   }
 
+  // Software WebGL (SwiftShader, llvmpipe, Microsoft Basic Render) is many times
+  // slower than a real GPU; that is usually hardware acceleration being off.
+  let swGpu;
+  function softwareGpu() {
+    if (swGpu !== undefined) return swGpu;
+    swGpu = false;
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: false });
+      if (!gl) return false;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const r = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      swGpu = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(r);
+    } catch (e) { /* keep false */ }
+    return swGpu;
+  }
+
   function guessQuality() {
+    if (softwareGpu()) return 'potato';
     const mem = navigator.deviceMemory || 8;
     const cores = navigator.hardwareConcurrency || 4;
     const cros = /CrOS/.test(navigator.userAgent);
@@ -362,6 +502,7 @@
 
   async function init() {
     $('quality').value = store.get('quality', guessQuality());
+    if (softwareGpu() && $('gpuwarn')) $('gpuwarn').hidden = false;
     $('fps').checked = store.get('fps', false);
     applyPresetUi();
     $('quality').addEventListener('change', applyPresetUi);
