@@ -8,7 +8,7 @@ export class Player {
     this.world = world; this.phys = physics; this.mo = actor;
     actor.player = this; actor.flags.solid = true; actor.flags.shootable = true;
     this.viewHeight = 41; this.deltaViewHeight = 0; this.viewz = actor.z + 41;
-    this.bob = 0; this.moving = false; this.jumpTics = 0;
+    this.bob = 0; this.bvx = 0; this.bvy = 0; this.moving = false; this.jumpTics = 0;
     this.speedMul = world.db.num(actor.info, 'speed', 1);
     this.jumpZ = world.db.num(actor.info, 'player.jumpz', 8);
     this.useRange = world.db.num(actor.info, 'player.userange', 64);
@@ -52,6 +52,10 @@ export class Player {
     if (fm) { a.vx += ca * fm * k; a.vy += sa * fm * k; }
     if (sm) { a.vx += sa * sm * k; a.vy -= ca * sm * k; }
     this.moving = !!(fm || sm);
+    // PlayerPawn.Bob: player.Vel gets the raw command thrust (cmd * ORIG_FRICTION_FACTOR),
+    // NOT scaled by the actor's Speed, so a slowed player still bobs fully
+    if (fm) { this.bvx += ca * fm / 32; this.bvy += sa * fm / 32; }
+    if (sm) { this.bvx += sa * sm / 32; this.bvy -= ca * sm / 32; }
     if (this.noclip) {
       a.x += a.vx; a.y += a.vy; a.vx *= 0.90625; a.vy *= 0.90625;
       if (cmd.up) a.z += 12; if (cmd.down) a.z -= 12;
@@ -64,6 +68,9 @@ export class Player {
     if (this.jumpTics > 0) this.jumpTics--;
     const oz = a.z;
     P.xyMovement(a);
+    // P_XYMovement: player.Vel shares the body's friction and stop rule
+    if (!this.moving && a.vx === 0 && a.vy === 0) this.bvx = this.bvy = 0;
+    else if (a.z <= a.floorz + 0.01) { this.bvx *= 0.90625; this.bvy *= 0.90625; }
     P.zMovement(a);
     // stepped up: squish the view and let it recover (P_ZMovement)
     if (onGround && a.z > oz && a.z - oz <= 24 && a.vz <= 0) { this.viewHeight -= a.z - oz; this.deltaViewHeight = (this.viewHeightDef - this.viewHeight) / 8; }
@@ -79,8 +86,9 @@ export class Player {
     // bob (PlayerPawn.CalcHeight): bob = |vel|^2 * movebob(0.25), max 16;
     // view moves bob/2 * sin over ViewBobSpeed (20) tics
     if (this.noclip) this.bob = 0;
-    else this.bob = Math.min(16, (a.vx * a.vx + a.vy * a.vy) * 0.25);
-    const bob = this.bob * Math.sin((this.world.tic / 20) * 2 * Math.PI) * 0.5;
+    else this.bob = Math.min(16, (this.bvx * this.bvx + this.bvy * this.bvy) * 0.25);
+    // still: tiny idle breathing (StillBob 0 by default); moving: bob/2 * sin(maptime/20 tics)
+    const bob = a.health > 0 ? this.bob * Math.sin((this.world.tic / 20) * 2 * Math.PI) * 0.5 : 0;
     // view height recovery after landing / stepping
     if (this.landed) { this.deltaViewHeight = this.landed / 8; this.landed = 0; }
     this.viewHeight += this.deltaViewHeight;

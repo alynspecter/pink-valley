@@ -97,7 +97,8 @@ export class World {
     this.actors.push(a);
     if (this.physics) this.physics.settle(a);
     const sp = info.label('spawn');
-    a.setState(sp >= 0 ? sp : -1);
+    // classes without states (TeleportDest, MapSpot...) inherit Actor's "Spawn: TNT1 A -1; Stop"
+    if (sp >= 0) a.setState(sp); else a.tics = -1;
     return a;
   }
 
