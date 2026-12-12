@@ -271,3 +271,73 @@ log('done');
   fs.writeFileSync(path.join(OUT, 'sprites.json'), JSON.stringify(sprIndex));
   log('actors', Object.keys(classes).length, `(${modBase} from gzdoom.pk3),`, Object.keys(ednums).length, 'ednums;', sprLumps.size, 'sprite prefixes,', chunkNo, 'chunks,', (total / 1e6).toFixed(1) + 'MB');
 }
+
+// ---- sounds (SNDINFO) and music --------------------------------------------------------------
+{
+  const gz = readZip(fs.readFileSync(path.join(SRC, 'gzdoom.pk3')));
+  const defs = {}, randoms = {}, player = {};
+  const parseSndinfo = (text) => {
+    text = text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    text = text.replace(/(\$random\s+\S+\s*)\{([^}]*)\}/gi, (m, h, body) => h + ' { ' + body.replace(/\s+/g, ' ') + ' }');
+    for (const line of text.split(/\r?\n/)) {
+      const toks = [...line.matchAll(/"([^"]*)"|\{|\}|[^\s{}"]+/g)].map((m) => (m[1] !== undefined ? m[1] : m[0]));
+      if (!toks.length) continue;
+      const lt = toks[0].toLowerCase();
+      if (lt === '$random') randoms[toks[1].toLowerCase()] = toks.slice(3, -1).map((x) => x.toLowerCase());
+      else if (lt === '$playersound') { const l = toks[4]; if (l) player[toks[3].toLowerCase()] = l; }
+      else if (lt === '$playersounddup') player[toks[3].toLowerCase()] = { dup: toks[4].toLowerCase() };
+      else if (lt === '$alias') defs[toks[1].toLowerCase()] = { alias: toks[2].toLowerCase() };
+      else if (lt === '$limit' || lt === '$volume' || lt === '$attenuation') (defs[toks[1].toLowerCase()] ||= {})[lt.slice(1)] = +toks[2];
+      else if (lt.startsWith('$')) continue;
+      else if (toks.length >= 2) (defs[lt] ||= {}).lump = toks[1];
+    }
+  };
+  for (const p of ['sndinfo.txt', 'filter/game-doomchex/sndinfo.txt']) if (gz.get(p)) parseSndinfo(gz.get(p).get().toString('latin1'));
+  parseSndinfo(modLump('SNDINFO').toString('latin1'));
+  // resolve lumps: mod sounds/ namespace, then mod root, then iwad (DMX -> WAV)
+  const dmxToWav = (b) => {
+    if (b.readUInt16LE(0) !== 3) return null;
+    const rate = b.readUInt16LE(2), n = b.readUInt32LE(4) - 32, pcm = b.subarray(24, 24 + n);
+    const h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate, 28); h.writeUInt16LE(1, 32); h.writeUInt16LE(8, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([h, pcm]);
+  };
+  const dir = path.join(OUT, 'sounds'); fs.mkdirSync(dir, { recursive: true });
+  for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f));
+  const files = new Map(); let bytes = 0, missing = [];
+  const fileFor = (lump) => {
+    const key = lump.toUpperCase(); if (files.has(key)) return files.get(key);
+    let b = modNS.SOUNDS?.get(key)?.get() || modLump(lump), out = null;
+    if (!b) { const d = iwadLump(key); if (d) b = dmxToWav(Buffer.from(d)) || Buffer.from(d); }
+    if (b && b.length) {
+      const ext = b.subarray(0, 4).toString('latin1') === 'OggS' ? 'ogg' : b.subarray(0, 4).toString('latin1') === 'RIFF' ? 'wav' : b.subarray(0, 4).toString('latin1') === 'fLaC' ? 'flac' : 'mp3';
+      out = `${files.size}.${ext}`; fs.writeFileSync(path.join(dir, out), b); bytes += b.length;
+    } else missing.push(lump);
+    files.set(key, out); return out;
+  };
+  const sounds = {};
+  for (const [name, d] of Object.entries(defs)) {
+    if (d.alias) { sounds[name] = { alias: d.alias }; continue; }
+    if (!d.lump || d.lump.toLowerCase() === 'none') continue;
+    const f = fileFor(d.lump); if (!f) continue;
+    sounds[name] = { f, ...(d.limit ? { limit: d.limit } : {}), ...(d.volume ? { vol: d.volume } : {}), ...(d.attenuation !== undefined ? { attn: d.attenuation } : {}) };
+  }
+  const players = {};
+  for (const [n, l] of Object.entries(player)) { if (typeof l === 'object') players[n] = l; else if (l.toLowerCase() !== 'none') { const f = fileFor(l); if (f) players[n] = { f }; } }
+  fs.writeFileSync(path.join(OUT, 'sounds.json'), JSON.stringify({ sounds, randoms, players }));
+  // music: reuse the Ogg pack built for the GZDoom port
+  const mdir = path.join(OUT, 'music'); fs.mkdirSync(mdir, { recursive: true });
+  const packPath = path.resolve(HERE, '../../site/data/pv-music.pk3');
+  const music = {}; let mbytes = 0;
+  if (fs.existsSync(packPath)) {
+    const pk = readZip(fs.readFileSync(packPath));
+    for (const [p, e] of pk) {
+      if (!p.toLowerCase().startsWith('music/') || p.endsWith('/')) continue;
+      const name = p.slice(6).toUpperCase(), b = e.get(); if (!b.length) continue;
+      const file = name.replace(/[^A-Z0-9_]/g, '_') + '.ogg';
+      fs.writeFileSync(path.join(mdir, file), b); music[name] = file; mbytes += b.length;
+    }
+  }
+  fs.writeFileSync(path.join(OUT, 'music.json'), JSON.stringify(music));
+  log('sounds', Object.keys(sounds).length, 'names,', files.size, 'files,', (bytes / 1e6).toFixed(1) + 'MB;', 'missing', missing.length, missing.slice(0, 8).join(' '), '| music', Object.keys(music).length, 'tracks', (mbytes / 1e6).toFixed(1) + 'MB');
+}

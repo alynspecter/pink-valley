@@ -13,6 +13,7 @@ import { ACSVM } from './acs.js';
 import { Hud } from './hud.js';
 import { Actions } from './actions.js';
 import { WeaponRenderer } from './weapon.js';
+import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -69,6 +70,9 @@ async function boot() {
   world.hud = new Hud($('overlay'));
   world.acs = new ACSVM(world, map.acs);
   world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
+  world.audio = new Audio(DATA, world); await world.audio.load();
+  // silence when the tab is hidden; resume when visible again
+  document.addEventListener('visibilitychange', () => { const a = world.audio; if (document.hidden) { a.ctx?.suspend(); a.music.pause(); } else { a.ctx?.resume(); if (a.musicName) a.music.play().catch(() => {}); } });
   world.loadClassSprites = (info) => { const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
   const wr = new WeaponRenderer(gl, compile, sprites); r.weaponRenderer = wr;
   player.giveStartItems();
@@ -122,6 +126,7 @@ async function boot() {
     acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; player.tick(cmd()); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); }
     world.hud.update(dt);
     player.camera(cam, acc * 35); r.frac = acc * 35;
+    world.audio.update(cam);
     const c0 = performance.now();
     r.render(cam, now / 1000);
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
