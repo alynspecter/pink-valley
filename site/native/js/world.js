@@ -79,6 +79,9 @@ export class World {
     a.reactionTime = this.db.num(info, 'reactiontime', 8); a.moveCount = 0; a.threshold = 0;
     a.mass = this.db.num(info, 'mass', 100);
     if (a.flags.countkill) a.countedKill = true;
+    if (info.isA('randomspawner')) a.isRandomSpawner = true;
+    if (info.isA('inventory') && !info.flags.nointeraction) a.pickup = true;
+    if (this.loadClassSprites && !a.isRandomSpawner) this.loadClassSprites(info);
     this.actors.push(a);
     if (this.physics) this.physics.settle(a);
     const sp = info.label('spawn');
@@ -133,6 +136,7 @@ export class World {
     const P = this.physics;
     for (let i = 0; i < list.length; i++) {
       const a = list[i]; if (!a.alive) continue;
+      if (a.isRandomSpawner) { this.runRandomSpawner(a); continue; }
       if (P && !a.player && (a.vx || a.vy || a.vz || (a.z > a.floorz && !a.flags.nogravity))) {
         if (a.vx || a.vy) P.xyMovement(a);
         if (a.alive && a.flags.missile && !a.vx && !a.vy && !a.vz) {} else if (a.alive) P.zMovement(a);

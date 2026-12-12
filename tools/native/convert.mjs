@@ -341,3 +341,24 @@ log('done');
   fs.writeFileSync(path.join(OUT, 'music.json'), JSON.stringify(music));
   log('sounds', Object.keys(sounds).length, 'names,', files.size, 'files,', (bytes / 1e6).toFixed(1) + 'MB;', 'missing', missing.length, missing.slice(0, 8).join(' '), '| music', Object.keys(music).length, 'tracks', (mbytes / 1e6).toFixed(1) + 'MB');
 }
+
+// ---- LANGUAGE (English strings; GZDoom base first, then the mod) -----------------------------
+{
+  const gz = readZip(fs.readFileSync(path.join(SRC, 'gzdoom.pk3')));
+  const lang = {};
+  const parse = (text) => {
+    text = text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    let on = true;
+    const re = /\[([^\]]*)\]|([A-Za-z0-9_$.]+)\s*=\s*((?:"(?:[^"\\]|\\.)*"\s*)+);/g; let m;
+    while ((m = re.exec(text))) {
+      if (m[1] !== undefined) { const ids = m[1].toLowerCase().split(/\s+/); on = ids.some((x) => x === 'enu' || x === 'en' || x === 'default' || x === '*'); continue; }
+      if (!on) continue;
+      const val = [...m[3].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]).join('').replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      lang[m[2].toUpperCase()] = val;
+    }
+  };
+  for (const p of ['language.def', 'language.csv']) if (gz.get(p) && p.endsWith('.def')) parse(gz.get(p).get().toString('latin1'));
+  for (const [p, e] of mod) if (/(^|\/)language(\.[a-z]+)?$/i.test(p)) parse(e.get().toString('latin1'));
+  fs.writeFileSync(path.join(OUT, 'language.json'), JSON.stringify(lang));
+  log('language', Object.keys(lang).length, 'strings');
+}

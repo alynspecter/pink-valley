@@ -14,6 +14,7 @@ import { Hud } from './hud.js';
 import { Actions } from './actions.js';
 import { WeaponRenderer } from './weapon.js';
 import { Audio } from './audio.js';
+import { Events } from './events.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -70,10 +71,32 @@ async function boot() {
   world.hud = new Hud($('overlay'));
   world.acs = new ACSVM(world, map.acs);
   world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
-  world.audio = new Audio(DATA, world); await world.audio.load();
+  world.audio = new Audio(DATA, world);
+  [world.language] = await Promise.all([fetch(DATA + 'language.json').then((x) => x.json()), world.audio.load()]);
   // silence when the tab is hidden; resume when visible again
   document.addEventListener('visibilitychange', () => { const a = world.audio; if (document.hidden) { a.ctx?.suspend(); a.music.pause(); } else { a.ctx?.resume(); if (a.musicName) a.music.play().catch(() => {}); } });
   world.loadClassSprites = (info) => { const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
+  world.events = new Events(world);
+  // preload sprites for everything the gore handlers (and what they spawn) can create
+  const closure = (roots) => {
+    const seen = new Set(), out = [];
+    const visit = (n, depth) => {
+      const i = db.get(n); if (!i || seen.has(i.name) || depth > 4) return; seen.add(i.name); out.push(i);
+      for (const d of i.props['dropitem#all'] || []) visit(d[0], depth + 1);
+      for (let c = i; c && c.name !== 'actor'; c = c.parent) for (const f of db.raw[c.name].frames) {
+        if (!f.action) continue;
+        const text = f.action.code || f.action.args.join(',');
+        for (const m of text.matchAll(/"([A-Za-z0-9_]+)"/g)) if (db.raw[m[1].toLowerCase()]) visit(m[1], depth + 1);
+      }
+    };
+    roots.forEach((r) => visit(r, 0)); return out;
+  };
+  {
+    const set = new Set();
+    for (const i of closure(Events.spawnClasses())) for (let c = i; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4 && f.sprite !== 'TNT1') set.add(f.sprite);
+    const need = [...set].filter((p) => !sprites.frames.has(p));
+    if (need.length) world.spriteLoad = sprites.load(need);
+  }
   const wr = new WeaponRenderer(gl, compile, sprites); r.weaponRenderer = wr;
   player.giveStartItems();
   world.acs.startOpen(); world.acs.startEnter(pmo);

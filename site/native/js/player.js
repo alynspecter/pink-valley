@@ -57,6 +57,7 @@ export class Player {
     // stepped up: squish the view and let it recover (P_ZMovement)
     if (onGround && a.z > oz && a.z - oz <= 24 && a.vz <= 0) { this.viewHeight -= a.z - oz; this.deltaViewHeight = (this.viewHeightDef - this.viewHeight) / 8; }
     this.weapons.tick(cmd);
+    if (a.health > 0) this.world.touchItems(a);
     if (cmd.use && !this.useHeld) this.use();
     this.useHeld = cmd.use;
     this.calcHeight(onGround);

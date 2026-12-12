@@ -16,6 +16,8 @@ export class Hud {
     m.e.textContent = text; m.e.style.left = x * 100 + '%'; m.e.style.top = y * 100 + '%'; m.e.style.opacity = 1;
     return m;
   }
+  pickup(text) { const m = this.el('pickup', text, 0.02, 0.03); m.e.style.transform = 'none'; m.e.style.textAlign = 'left'; m.e.style.font = 'bold 15px/1.2 sans-serif'; m.start = this.time; m.hold = 3; m.type = 0; }
+  flashPickup() { this.fade.animate([{ background: 'rgba(255,255,128,0.15)' }, { background: this.fade.style.background }], { duration: 120 }); }
   print(text) { const m = this.el('print', text, 0.5, 0.3); m.start = this.time; m.hold = 3; m.type = 0; }
   hudMessage(o) {
     let x = o.x, y = o.y;
