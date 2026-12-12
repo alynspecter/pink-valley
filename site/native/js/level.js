@@ -330,6 +330,13 @@ export class Level {
         top1 = cz(C, ax, ay); top2 = cz(C, bx, by); bot1 = fz(C, ax, ay); bot2 = fz(C, bx, by);
         const cl1 = cz(S, ax, ay), cl2 = cz(S, bx, by), fl1 = fz(S, ax, ay), fl2 = fz(S, bx, by);
         top1 = Math.min(top1, cl1); top2 = Math.min(top2, cl2); bot1 = Math.max(bot1, fl1); bot2 = Math.max(bot2, fl2);
+        // HWWall::DoFFloorBlocks: the side only fills the opening shared by both
+        // sectors; elsewhere the line's own upper/lower wall is drawn there, and
+        // drawing both on one plane z-fights.
+        if (O >= 0) {
+          top1 = Math.min(top1, cz(O, ax, ay)); top2 = Math.min(top2, cz(O, bx, by));
+          bot1 = Math.max(bot1, fz(O, ax, ay)); bot2 = Math.max(bot2, fz(O, bx, by));
+        }
         anchor = this.texz[C * 2 + 1];
         const msd = m.lineI[s.ff.line * 12 + 2];
         if (!s.ff.upperTex && !s.ff.lowerTex && msd >= 0) { offx += m.sideF[msd * 14] + m.sideF[msd * 14 + 4]; offy += m.sideF[msd * 14 + 1] + m.sideF[msd * 14 + 5]; }
