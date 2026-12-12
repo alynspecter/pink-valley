@@ -111,8 +111,7 @@ function parseStates(body, zscript) {
     for (const ch of letters.length ? letters : ['A']) {
       frames.push({ sprite, frame: ch, tics, ...mods, action });
     }
-    if (pendingLabels.length) flowTarget(first);
-    lastFrameStart = first;
+    if (pendingLabels.length) { flowTarget(first); lastFrameStart = first; } // Loop returns to the most recent label
     if (i === start) i++;
   }
   for (const l of pendingLabels) labels[l] = frames.length; // label at end -> stop

@@ -30,7 +30,7 @@ class PSprite {
 
 export class Weapons {
   constructor(player) {
-    this.player = player; this.world = player.world; this.mo = player.mo;
+    this.player = player; this.world = player.world; this.mo = player.mo; Weapons.world = this.world;
     this.weapon = null; this.pending = null;
     this.psp = new PSprite(this); this.flash = new PSprite(this);
     this.psx = 0; this.psy = WEAPONBOTTOM; this.ready = 0; this.refire = 0;
@@ -38,6 +38,57 @@ export class Weapons {
     this.curbob = 0; this.bobbing = false; this.bobX = this.bobY = this.prevBobX = this.prevBobY = 0;
   }
   owned() { return [...this.mo.inv.keys()].map((k) => this.world.db.get(k)).filter((i) => i && i.isA('weapon')); }
+
+  // ---- ammo (Weapon.CheckAmmo / DepleteAmmo / PlayerPawn.PickNewWeapon) ----
+  static ammoInfo(db, w) {
+    if (w._ammo) return w._ammo;
+    if (Weapons.world) return Weapons.world.weaponAmmo(w);
+    const t = (k) => { const v = w.props[k]?.[0]; return v && v.toLowerCase() !== 'none' && db.get(v) ? v.toLowerCase() : null; };
+    const n = (k, d) => (w.props[k] ? parseFloat(w.props[k][0]) : d);
+    return (w._ammo = {
+      t1: t('weapon.ammotype') || t('weapon.ammotype1'), t2: t('weapon.ammotype2'),
+      use1: n('weapon.ammouse', n('weapon.ammouse1', 0)), use2: n('weapon.ammouse2', 0),
+      give1: n('weapon.ammogive', n('weapon.ammogive1', 0)), give2: n('weapon.ammogive2', 0),
+      opt: !!w.flags['weapon.ammo_optional'], altOpt: !!w.flags['weapon.alt_ammo_optional'],
+      both: !!w.flags['weapon.primary_uses_both'], altBoth: !!w.flags['weapon.alt_uses_both'], checkBoth: !!w.flags['weapon.ammo_checkboth'],
+      hasAlt: w.label('altfire') >= 0,
+    });
+  }
+  // mode: 0 primary, 1 alt, 2 either
+  checkAmmo(mode, autoSwitch, requireAmmo = false, w = this.weapon) {
+    if (!w) return false;
+    if (mode === 2) { const ok = this.checkAmmo(0, false, false, w) || this.checkAmmo(1, false, false, w); if (!ok && autoSwitch) this.pickNewWeapon(); return ok; }
+    const A = Weapons.ammoInfo(this.world.db, w), alt = mode === 1;
+    if (!requireAmmo && (alt ? A.altOpt : A.opt)) return true;
+    const c1 = A.t1 ? this.mo.inv.get(A.t1) || 0 : 0, c2 = A.t2 ? this.mo.inv.get(A.t2) || 0 : 0;
+    let enough = (c1 >= A.use1 ? 1 : 0) | (c2 >= A.use2 ? 2 : 0);
+    const mask = (alt ? A.altBoth : A.both) ? 3 : 1 << (alt ? 1 : 0);
+    if (alt && !A.hasAlt) enough &= 1;
+    if ((enough & mask) === mask || (enough && A.checkBoth)) return true;
+    if (autoSwitch) this.pickNewWeapon();
+    return false;
+  }
+  depleteAmmo(alt, checkEnough = true) {
+    const w = this.weapon; if (!w) return false;
+    if (checkEnough && !this.checkAmmo(alt ? 1 : 0, false)) return false;
+    const A = Weapons.ammoInfo(this.world.db, w), inv = this.mo.inv;
+    const take = (t, n) => { if (!t || !n) return; const v = Math.max(0, (inv.get(t) || 0) - n); inv.set(t, v); };
+    if (!alt) { take(A.t1, A.use1); if (A.both) take(A.t2, A.use2); }
+    else { take(A.t2, A.use2); if (A.altBoth) take(A.t1, A.use1); }
+    return true;
+  }
+  // PickNewWeapon -> BestWeapon: lowest SelectionOrder whose primary fire has ammo
+  pickNewWeapon() {
+    let best = null, order = Infinity;
+    for (const w of this.owned()) {
+      const o = this.order(w); if (o >= order) continue;
+      const A = Weapons.ammoInfo(this.world.db, w);
+      if (!A.opt && !this.checkAmmo(0, false, false, w)) continue;
+      best = w; order = o;
+    }
+    if (best && best !== this.weapon) this.select(best);
+    return best;
+  }
 
   give(info) {
     if (!info.isA('weapon')) return;
@@ -67,9 +118,24 @@ export class Weapons {
     const w = this.weapon; if (!w) return;
     if (this.pending) { const id = w.label('deselect'); if (id >= 0) { this.psp.setState(id); return; } }
     this.ready = 1;
-    if (!(flags & 1) && this.fire && (!this.held || !w.flags['weapon.noautofire'])) { this.held = true; this.refire = 0; const id = w.label('fire'); if (id >= 0) { this.world.noiseTic = w.flags['weapon.noalert'] ? this.world.noiseTic : this.world.tic; this.psp.setState(id); return; } }
-    if (!(flags & 2) && this.alt && !this.altHeld) { this.altHeld = true; const id = w.label('altfire'); if (id >= 0) { this.psp.setState(id); return; } }
+    // DoReadyWeaponToFire: primary wins over alt; NOAUTOFIRE needs a fresh press
+    if (!(flags & 1) && this.fire) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(false, null); return; } }
+    else if (!(flags & 2) && this.alt) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(true, null); return; } }
+    else this.held = false;
     this.bobbing = !(flags & 8); // WF_WEAPONBOBBING
+  }
+  // PlayerPawn.FireWeapon / FireWeaponAlt
+  fireWeapon(alt, state) {
+    const w = this.weapon; if (!w) return;
+    if (!this.checkAmmo(alt ? 1 : 0, true)) return;
+    this.altFire = alt;
+    if (!w.flags['weapon.noalert']) { this.world.noiseTic = this.world.tic; }
+    let id = state ?? -1;
+    if (id < 0) { // GetAtkState / GetAltAtkState: Hold on refire
+      if (this.refire) id = w.label(alt ? 'althold' : 'hold');
+      if (id < 0) id = w.label(alt ? 'altfire' : 'fire');
+    }
+    if (id >= 0) this.psp.setState(id);
   }
   // PlayerPawn.BobWeapon: curbob eases toward player.bob; angle = 128*maptime * 360/8192
   updateBob() {
@@ -99,15 +165,26 @@ export class Weapons {
     this.psy = WEAPONTOP;
     const id = this.weapon.label('ready'); this.psp.setState(id); return -2;
   }
-  refireCheck(label) {
-    if (this.fire && !this.pending && this.mo.health > 0) { this.refire++; const id = label ? this.world.actions.findState(this.mo, label) : this.weapon.label('fire'); if (id >= 0) return id; }
-    else this.refire = 0;
+  // A_ReFire(flash, autoSwitch)
+  refireCheck(label, autoSwitch = true) {
+    const w = this.weapon; if (!w) return;
+    const pend = !!this.pending;
+    if (this.fire && !this.altFire && !pend && this.mo.health > 0) { this.refire++; return this.refireTo(false, label); }
+    if (this.alt && this.altFire && !pend && this.mo.health > 0) { this.refire++; return this.refireTo(true, label); }
+    this.refire = 0;
+    this.checkAmmo(this.altFire ? 1 : 0, autoSwitch);
+  }
+  refireTo(alt, label) {
+    const before = this.psp.state;
+    const id = label ? this.world.actions.findState(this.mo, label) : -1;
+    this.fireWeapon(alt, id >= 0 ? id : null);
+    if (this.psp.state !== before) return -2; // state already changed
   }
   gunFlash(label) { const w = this.weapon; if (!w) return; const id = label ? w.label(label) : w.label('flash'); if (id >= 0) this.flash.setState(id); }
 
   tick(cmd) {
     this.fire = !!cmd.fire; this.alt = !!cmd.alt;
-    if (!this.fire) this.held = false; if (!this.alt) this.altHeld = false;
+    if (!this.fire && !this.alt) this.held = false;
     if (this.pending && !this.weapon) this.bringUp();
     this.bobbing = false;
     this.psp.tick(); this.flash.tick();
@@ -123,8 +200,10 @@ layout(location=0) in vec2 aPos; layout(location=1) in vec3 aUV;
 out vec3 vUV; void main(){ vUV = aUV; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-in vec3 vUV; uniform sampler2DArray uTex; uniform vec4 uColor; out vec4 frag;
-void main(){ vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; frag = vec4(t.rgb * uColor.rgb, t.a * uColor.a); }`;
+in vec3 vUV; uniform sampler2DArray uTex; uniform vec4 uColor; uniform vec4 uCMStart; uniform vec3 uCMRange; out vec4 frag;
+void main(){ vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard;
+  if (uCMStart.w > 0.5) { float g = dot(t.rgb, vec3(0.3, 0.56, 0.14)); frag = vec4(clamp(uCMStart.rgb + g * uCMRange, 0.0, 1.0), t.a); return; }
+  frag = vec4(t.rgb * uColor.rgb, t.a * uColor.a); }`;
 
 export class WeaponRenderer {
   constructor(gl, compile, sprites) {
@@ -139,12 +218,13 @@ export class WeaponRenderer {
   // light: 0..1 multiplier from the player's sector, color [r,g,b]
   // Doom psprite placement: 320x200 units, x scaled for 4:3 (H/240), y = H/200; the
   // weapon hangs from the centre of the view window, so a status bar lifts it like vanilla.
-  draw(weapons, w, h, barH, light, color, frac = 1) {
+  draw(weapons, w, h, barH, light, color, frac = 1, cm = null) {
     const gl = this.gl, sp = this.sp; if (!sp.tex) return;
     const scale = h / 200, xs = h / 240, cx = w / 2, cy = (h - barH) / 2;
     gl.useProgram(this.prog.p); gl.bindVertexArray(this.vao); gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, sp.tex); gl.uniform1i(this.prog.u.uTex, 0);
+    if (cm) { gl.uniform4f(this.prog.u.uCMStart, cm[0], cm[1], cm[2], 1); gl.uniform3f(this.prog.u.uCMRange, cm[3] - cm[0], cm[4] - cm[1], cm[5] - cm[2]); } else gl.uniform4f(this.prog.u.uCMStart, 0, 0, 0, 0);
     for (const ps of [weapons.psp, weapons.flash]) {
       if (ps.state < 0 || ps.sprite === 'TNT1') continue;
       const f = sp.frame(ps.sprite, ps.frame, 0); if (!f) continue;

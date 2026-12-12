@@ -131,11 +131,11 @@ export class Specials {
       case 131: for (const t of W.byTid(a[0])) W.deactivate(t, activator); return 1;
       case 132: for (const t of W.tidOrActivator(a[0], activator)) if (!t.player) t.destroy(); return 1; // Thing_Remove
       case 133: for (const t of W.byTid(a[0])) W.damage(t, null, 1000000, 'None', true); return 1; // Thing_Destroy
-      case 134: case 135: case 137: return W.thingSpawn(a[0], a[1], a[2], a[3], sp === 134 || sp === 135) ? 1 : 0; // Thing_Projectile..., Thing_Spawn, Thing_SpawnNoFog
+      case 135: case 137: { const n = W.thingSpawn(a[0], a[1], a[2], a[3]); if (n && sp === 135) for (const t of W.byTid(a[0])) W.spawn('TeleportFog', t.x, t.y, t.z, 0); return n ? 1 : 0; } // Thing_Spawn, Thing_SpawnNoFog
       case 140: return 1; // Sector_ChangeSound (sound sequences)
       case 156: case 182: case 160: case 1: case 8: return 0;
       case 157: if (a[0] === 0) { L.levelFogDensity = a[1]; L.sectorsDirty = true; } else if (a[0] === 1) L.outsideFogDensity = a[1]; return 1; // SetGlobalFogParameter
-      case 177: return 1; // Thing_Hate
+      case 177: return W.thingHate(a[0], a[1], a[2], activator); // Thing_Hate
       case 212: for (const s of this.sectors(a[0])) L.lightColor[s] = (a[1] << 16) | (a[2] << 8) | a[3]; L.sectorsDirty = true; return 1; // Sector_SetColor (desat a4 ignored)
       case 213: for (const s of this.sectors(a[0])) L.fade[s] = (a[1] << 16) | (a[2] << 8) | a[3]; L.sectorsDirty = true; return 1; // Sector_SetFade
       case 214: this.setSectorDamage(a[0], a[1], a[2] ? 'Slime' : 'None', 0, 0); return 1; // Sector_SetDamage
@@ -187,13 +187,19 @@ export class Specials {
   }
 }
 
-export function lineActivation(flags, how, actor) {
-  const isPlayer = !!actor?.player;
+// P_TestActivateLine (simplified for UDMF activation flags)
+const TELEPORTS = new Set([70, 71, 215]);
+export function lineActivation(flags, how, actor, special = 0) {
+  const isPlayer = !!actor?.player, f = actor?.flags || {};
   switch (how) {
-    case 'use': return isPlayer ? !!(flags & LF.playeruse) : !!(flags & LF.monsteruse);
-    case 'cross': return isPlayer ? !!(flags & LF.playercross) : actor?.flags.missile ? !!(flags & LF.missilecross) : !!(flags & LF.monstercross);
+    case 'use': return isPlayer ? !!(flags & LF.playeruse) : !!(flags & LF.monsteruse) && !!f.canusewalls && !(flags & LF.secret);
+    case 'cross':
+      if (isPlayer) return !!(flags & LF.playercross);
+      if (f.activatemcross) return !!(flags & LF.monstercross);
+      if (f.activatepcross) return !!(flags & LF.missilecross);
+      return TELEPORTS.has(special) && !!(flags & LF.monstercross); // BOOM compatibility hack
     case 'impact': return !!(flags & LF.impact);
-    case 'push': return isPlayer ? !!(flags & LF.playerpush) : !!(flags & LF.monsterpush);
+    case 'push': return isPlayer ? !!(flags & LF.playerpush) : !!(flags & LF.monsterpush) && !!f.canpushwalls;
   }
   return false;
 }

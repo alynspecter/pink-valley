@@ -22,6 +22,18 @@ import { Models } from './models.js';
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const DATA = 'data/';
+// data files are revalidated (cheap 304s) so a new deploy never mixes with stale cached copies
+// and retried on network errors (flaky Wi-Fi, servers that drop parallel connections)
+{
+  const f0 = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (u, o) => {
+    if (typeof u !== 'string' || !u.startsWith(DATA)) return f0(u, o);
+    for (let i = 0; ; i++) {
+      try { return await f0(u, { cache: 'no-cache', ...o }); }
+      catch (e) { if (i >= 4) throw e; await new Promise((r) => setTimeout(r, 200 * (i + 1))); }
+    }
+  };
+}
 
 async function boot() {
   const canvas = $('c');
@@ -81,7 +93,11 @@ async function boot() {
   const gfx = new Gfx(DATA); await gfx.load();
   const sbar = new StatusBar($('sbar'), world, gfx); world.sbar = sbar;
   world.acs = new ACSVM(world, map.acs);
-  const carry = () => ({ health: pmo.health, armor: pmo.armor | 0, armorSave: pmo.armorSave || 0, armorIcon: pmo.armorIcon || '', inv: [...pmo.inv], weapon: player.weapons.weapon?.name || '' });
+  // G_PlayerFinishLevel (no hub): powerups end, items with InterHubAmount 0 (keys) are stripped
+  const carry = () => {
+    const inv = [...pmo.inv].filter(([k]) => { const i = db.get(k); return !(i && (i.isA('powerup') || i.isA('key') || (i.props['inventory.interhubamount'] && +i.props['inventory.interhubamount'][0] < 1))); });
+    return { health: pmo.health, armor: pmo.armor | 0, armorSave: pmo.armorSave || 0, armorIcon: pmo.armorIcon || '', armorClass: pmo.armorClass || '', inv, weapon: player.weapons.weapon?.name || '', ammoMax: pmo.ammoMax ? [...pmo.ammoMax] : null, pieces: pmo.pieces ? [...pmo.pieces] : null };
+  };
   const goMap = (m, keep) => {
     if (keep) sessionStorage.setItem('pv.carry', JSON.stringify(carry())); else sessionStorage.removeItem('pv.carry');
     sessionStorage.setItem('pv.skill', skillIndex); location.search = '?map=' + encodeURIComponent(String(m).replace(/"/g, '')) + '&skill=' + skillIndex;
@@ -93,6 +109,10 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { const a = world.audio; if (document.hidden) { a.ctx?.suspend(); a.music.pause(); } else { a.ctx?.resume(); if (a.musicName) a.music.play().catch(() => {}); } });
   world.loadClassSprites = (info) => { models.loadClass(info.name); const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
   world.events = new Events(world);
+  // TRNSLATE tables: translated copies of a sprite set are built on first use
+  world.translations = sprites.trans?.tables || {};
+  const trWant = new Set();
+  world.requestTranslated = (key) => { if (trWant.has(key)) return; trWant.add(key); world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load([key])); };
   // preload sprites for everything the gore handlers (and what they spawn) can create
   const closure = (roots) => {
     const seen = new Set(), out = [];
@@ -118,8 +138,10 @@ async function boot() {
   const carried = !title && JSON.parse(sessionStorage.getItem('pv.carry') || 'null');
   const levelStart = carried || null;
   if (carried) {
-    pmo.health = carried.health; pmo.armor = carried.armor; pmo.armorSave = carried.armorSave; pmo.armorIcon = carried.armorIcon;
-    for (const [k, v] of carried.inv) pmo.inv.set(k, v);
+    pmo.health = carried.health; pmo.armor = carried.armor; pmo.armorSave = carried.armorSave; pmo.armorIcon = carried.armorIcon; pmo.armorClass = carried.armorClass;
+    for (const [k, v] of carried.inv) { pmo.inv.set(k, v); if (world.invLife(k) !== null) (pmo.invTick || (pmo.invTick = new Map())).set(k, 0); }
+    if (carried.ammoMax) pmo.ammoMax = new Map(carried.ammoMax);
+    if (carried.pieces) pmo.pieces = new Map(carried.pieces);
     for (const w of player.weapons.owned()) player.onGive?.(w, 0);
     if (carried.weapon) player.setWeapon(carried.weapon);
   } else if (!title) player.giveStartItems();
@@ -203,8 +225,10 @@ async function boot() {
         player.tick(c); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); sbar.tick(c.fire);
       }
       world.hud.update(dt);
+      if (!title) world.hud.blendFrame(player, world, dt);
     }
     player.camera(cam, acc * 35); r.frac = acc * 35;
+    r.colormap = pmo.powers ? world.viewColormap(pmo) : null; r.extralight = player.extralight || 0;
     world.audio.update(cam);
     const c0 = performance.now();
     r.resize(); r.barH = title ? 0 : sbar.barHeight(canvas.height);
@@ -215,7 +239,7 @@ async function boot() {
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
     frames++;
     if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
-    $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws} sprites ${r.stats.sprites || 0}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${player.noclip ? ' fly' : ''}`;
+    if (settings.showFps && now - (frame.hudT || 0) > 250) frame.hudT = now, $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws} sprites ${r.stats.sprites || 0}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${player.noclip ? ' fly' : ''}`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

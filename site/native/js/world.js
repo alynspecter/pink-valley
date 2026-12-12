@@ -17,7 +17,19 @@ export class Actor {
     this.scaleY = info.props.yscale ? parseFloat(info.props.yscale[0]) : sc;
     this.alpha = N('alpha', 1); this.health = N('health', 1000); this.speed = N('speed', 0);
     this.flags = { ...info.flags };
-    const rs = (info.props.renderstyle?.[0] || 'normal').toLowerCase();
+    // physics properties (Actor defaults)
+    const P = info.props;
+    if (P.gravity) this.gravity = parseFloat(P.gravity[0]);
+    if (P.friction) this.friction = parseFloat(P.friction[0]);
+    if (P.vspeed) this.vz = parseFloat(P.vspeed[0]);
+    if (P.bouncefactor) this.bounceFactor = parseFloat(P.bouncefactor[0]);
+    if (P.wallbouncefactor) this.wallBounceFactor = parseFloat(P.wallbouncefactor[0]);
+    if (P.bouncecount) this.bounceCount = parseInt(P.bouncecount[0]);
+    if (P.floatspeed) this.floatSpeed = parseFloat(P.floatspeed[0]);
+    if (P.maxstepheight) this.maxStep = parseFloat(P.maxstepheight[0]);
+    if (P.maxdropoffheight) this.maxDropoff = parseFloat(P.maxdropoffheight[0]);
+    if (this.flags.spriteflip) this.spriteFlip = true;
+    const rs = (info.props.renderstyle?.[0] || 'normal').toLowerCase().replace(/["']/g, '');
     this.renderStyle = rs;
     this.vars = {};
     for (const [k, t] of Object.entries(info.vars)) this.vars[k] = t === 'actor' ? null : 0;
@@ -137,7 +149,8 @@ export class World {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]; if (!a.alive) continue;
       if (a.isRandomSpawner) { this.runRandomSpawner(a); continue; }
-      if (P && !a.player && (a.vx || a.vy || a.vz || (a.z > a.floorz && !a.flags.nogravity))) {
+      if (a.invTick) this.tickInventory(a);
+      if (P && !a.player && (a.vx || a.vy || a.vz || (a.z > a.floorz && !a.flags.nogravity) || (a.flags.float && a.target) || a.flags.floorhugger)) {
         if (a.vx || a.vy) P.xyMovement(a);
         if (a.alive && a.flags.missile && !a.vx && !a.vy && !a.vz) {} else if (a.alive) P.zMovement(a);
         if (!a.alive) continue;
@@ -148,33 +161,88 @@ export class World {
     if (this.tic % 35 === 0) this.actors = list.filter((a) => a.alive);
   }
 
+  // timed inventory items whose ZScript Tick counts an age and destroys itself (mod buffs)
+  tickInventory(a) {
+    for (const [cls, age] of a.invTick) {
+      if (!a.inv.get(cls)) { a.invTick.delete(cls); continue; }
+      const lim = this.invLife(cls); if (lim === null) { a.invTick.delete(cls); continue; }
+      if (age + 1 > lim) { a.inv.delete(cls); a.invTick.delete(cls); if (a.player) this.player.onTake?.(cls); }
+      else a.invTick.set(cls, age + 1);
+    }
+    if (!a.invTick.size) a.invTick = null;
+  }
+  invLife(cls) {
+    const c = (this._life || (this._life = new Map()));
+    if (c.has(cls)) return c.get(cls);
+    const info = this.db.get(cls), body = info?.funcs?.tick?.body || '';
+    const m = /AGE\s*>\s*(\d+)[\s\S]*DESTROY/i.exec(body);
+    const v = m ? +m[1] : null; c.set(cls, v); return v;
+  }
+
   runAction(actor, st) { return this.actions ? this.actions.run(actor, st) : undefined; }
 
-  // Fill the sprite vertex buffer. Returns quad count.
+  // Fill the sprite vertex buffer: opaque quads first, then translucent (alpha
+  // blended) and additive ones, each sorted far to near. Returns the counts.
   emitSprites(cam, out, u32) {
     const sp = this.sprites, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
-    const rx = sy, ry = -cy; // camera right
-    let q = 0; const max = sp.maxQuads;
-    for (const a of this.actors) {
-      if (!a.alive || a.player || a.modelDrawn || a.sprite === 'TNT1' || a.flags.invisible || a.renderStyle === 'none') continue;
-      const dx = a.x - cam.x, dy = a.y - cam.y;
-      if (dx * cy + dy * sy < -64) continue; // behind the camera
-      const ang = Math.atan2(dy, dx);
-      let rot = Math.floor(((ang - a.angle) / DEG + 180 + 22.5) / 45) & 7;
-      const f = sp.frame(a.sprite, a.frame, rot);
-      if (!f) continue;
-      if (q >= max) break;
+    const crx = sy, cry = -cy; // camera right
+    const fovK = cam.fovK || 1.6; // tan(half horizontal fov) with a margin, for culling
+    const max = sp.maxQuads;
+    const trans = this._trans || (this._trans = []), add = this._add || (this._add = []);
+    trans.length = 0; add.length = 0;
+    let q = 0;
+    const emit = (a, f, slot, flags, alpha) => {
       const sx = a.scaleX, sY = a.scaleY;
+      let u0 = f.u0, u1 = f.u1; if (f.mirror !== !!a.spriteFlip) { const t = u0; u0 = u1; u1 = t; }
+      const sec = a.sector < 0 ? 0 : a.sector, packed = sec | (flags << 16);
+      const o = slot * 32;
+      const V = (k, x, y, z, u, v) => { const b = o + k * 8; out[b] = x; out[b + 1] = y; out[b + 2] = z; out[b + 3] = u; out[b + 4] = v; out[b + 5] = f.layer; u32[b + 6] = packed; out[b + 7] = alpha; };
       const left = -f.ox * sx, right = (f.w - f.ox) * sx;
-      const top = a.z + f.oy * sY, bot = top - f.h * sY;
+      if (a.flags.flatsprite) { // lies on the floor, turned by the actor's angle
+        const ca = Math.cos(a.angle), sa = Math.sin(a.angle), rx = sa, ry = -ca;
+        const top = f.oy * sY, bot = top - f.h * sY, z = a.z + 0.1;
+        const P = (s, t) => [a.x + rx * s + ca * t, a.y + ry * s + sa * t];
+        const [x0, y0] = P(left, top), [x1, y1] = P(right, top), [x2, y2] = P(right, bot), [x3, y3] = P(left, bot);
+        V(0, x0, y0, z, u0, f.v0); V(1, x1, y1, z, u1, f.v0); V(2, x2, y2, z, u1, f.v1); V(3, x3, y3, z, u0, f.v1);
+        return;
+      }
+      let rx = crx, ry = cry;
+      if (a.flags.wallsprite) { rx = Math.sin(a.angle); ry = -Math.cos(a.angle); }
+      const top = a.z + f.oy * sY - (a.floorClip || 0), bot = top - f.h * sY;
       const x0 = a.x + rx * left, y0 = a.y + ry * left, x1 = a.x + rx * right, y1 = a.y + ry * right;
-      let u0 = f.u0, u1 = f.u1; if (f.mirror) { const t = u0; u0 = u1; u1 = t; }
-      const sec = a.sector < 0 ? 0 : a.sector, flags = a.bright ? 1 : 0, alpha = a.alpha;
-      const o = q * 32;
-      const V = (k, x, y, z, u, v) => { const b = o + k * 8; out[b] = x; out[b + 1] = y; out[b + 2] = z; out[b + 3] = u; out[b + 4] = v; out[b + 5] = f.layer; u32[b + 6] = sec | (flags << 16); out[b + 7] = alpha; };
       V(0, x0, y0, top, u0, f.v0); V(1, x1, y1, top, u1, f.v0); V(2, x1, y1, bot, u1, f.v1); V(3, x0, y0, bot, u0, f.v1);
-      q++;
+    };
+    for (const a of this.actors) {
+      if (!a.alive || a.modelDrawn || a.sprite === 'TNT1' || a.flags.invisible) continue;
+      if (a.player && !a.player.camActor) continue;
+      const rs = a.renderStyle;
+      if (rs === 'none' || a.alpha <= 0 && rs !== 'normal') continue;
+      const dx = a.x - cam.x, dy = a.y - cam.y;
+      const depth = dx * cy + dy * sy;
+      if (depth < -64) continue; // behind the camera
+      const side = dx * crx + dy * cry, reach = 128 * (a.scaleX > 1 ? a.scaleX : 1) + a.radius;
+      if ((side < 0 ? -side : side) > depth * fovK + reach) continue; // outside the horizontal view
+      let rot = 0;
+      if (!a.flags.flatsprite) { const ang = Math.atan2(dy, dx); rot = Math.floor(((ang - a.angle) / DEG + 180 + 22.5) / 45) & 7; }
+      let key = a.sprite;
+      if (a.translation) { key = a.sprite + ':' + a.translation; if (!sp.frames.has(key)) { this.requestTranslated?.(key); key = a.sprite; } }
+      const f = sp.frame(key, a.frame, rot);
+      if (!f) continue;
+      let flags = a.bright ? 1 : 0, alpha = a.alpha;
+      if (rs === 'normal' || rs === 'stencil') { if (alpha < 1 && rs === 'normal') { /* GZDoom draws normal-style sprites opaque */ } alpha = 1; }
+      if (rs === 'fuzzy' || rs === 'optfuzzy' || rs === 'shadow') { flags |= 2; alpha = rs === 'shadow' ? 0.3 : 0.5; }
+      if (rs === 'soultrans') alpha = 0.666;
+      if (alpha >= 1 && (rs === 'normal' || rs === 'stencil' || rs === 'translucent')) {
+        if (q >= max) break;
+        emit(a, f, q++, flags, 1);
+      } else (rs === 'add' || rs === 'addstencil' || rs === 'addshaded' ? add : trans).push({ a, f, flags, alpha, d: dx * dx + dy * dy });
     }
+    const nOpaque = q;
+    const far = (p, r) => r.d - p.d;
+    trans.sort(far); for (const t of trans) { if (q >= max) break; emit(t.a, t.f, q++, t.flags, t.alpha); }
+    const nTrans = q - nOpaque;
+    add.sort(far); for (const t of add) { if (q >= max) break; emit(t.a, t.f, q++, t.flags, t.alpha); }
+    this.spriteCounts = { opaque: nOpaque, trans: nTrans, add: q - nOpaque - nTrans };
     return q;
   }
 }

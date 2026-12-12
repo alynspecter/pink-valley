@@ -12,8 +12,9 @@ layout(location=3) in float aAlpha;
 uniform mat4 uVP;
 uniform highp sampler2D uSectors;
 uniform float uLevelFog;
+uniform float uExtraLight;
 out vec3 vWorld; out vec3 vUV;
-flat out float vLight; flat out vec3 vColor; flat out vec4 vFog; flat out float vAlpha;
+flat out float vLight; flat out vec3 vColor; flat out vec4 vFog; flat out float vAlpha; flat out float vBlack;
 ivec2 at(int i, int w) { return ivec2(i % w, i / w); }
 void main() {
   int sec = int(aSecFlags.x);
@@ -23,20 +24,24 @@ void main() {
   bool foggy = s2.w > 0.5;
   float L = s0.x; vec3 color = s1.rgb; float density = 0.0;
   if (foggy) density = s0.y != 0.0 ? s0.y : (uLevelFog != 0.0 ? uLevelFog : (s0.x < 248.0 ? clamp(255.0 - s0.x, 30.0, 255.0) : 0.0));
+  L = clamp(L + uExtraLight, 0.0, 255.0);
   if ((aSecFlags.y & 1u) != 0u) { L = 255.0; color = vec3(1.0); density = 0.0; }
-  vLight = L; vColor = color; vFog = vec4(s2.rgb, density * (-1.442692 / 64000.0)); vAlpha = aAlpha;
+  vLight = L; vColor = color; vFog = vec4(s2.rgb, density * (-1.442692 / 64000.0)); vAlpha = aAlpha; vBlack = (aSecFlags.y & 2u) != 0u ? 1.0 : 0.0;
   vWorld = aPos; vUV = aUV;
   gl_Position = uVP * vec4(aPos, 1.0);
 }`;
 const SPRITE_FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
 in vec3 vWorld; in vec3 vUV;
-flat in float vLight; flat in vec3 vColor; flat in vec4 vFog; flat in float vAlpha;
+flat in float vLight; flat in vec3 vColor; flat in vec4 vFog; flat in float vAlpha; flat in float vBlack;
 uniform sampler2DArray uTex; uniform vec3 uCam; uniform float uGlobVis; uniform float uAlphaTest;
+uniform vec4 uCMStart; uniform vec3 uCMRange;
 out vec4 frag;
 void main() {
   vec4 t = texture(uTex, vUV);
   if (t.a <= uAlphaTest) discard;
+  if (vBlack > 0.5) { frag = vec4(0.0, 0.0, 0.0, t.a * vAlpha); return; }
+  if (uCMStart.w > 0.5) { float g = dot(t.rgb, vec3(0.3, 0.56, 0.14)); frag = vec4(clamp(uCMStart.rgb + g * uCMRange, 0.0, 1.0), t.a * vAlpha); return; }
   float dist = distance(vWorld, uCam);
   float vis = min(uGlobVis / max(dist, 0.0001), 24.0 / 32.0);
   float shade = 2.0 - (vLight + 12.0) / 128.0;
@@ -69,18 +74,55 @@ export class Sprites {
     void idx;
   }
 
-  async loadIndex(url) { this.base = url; this.index = await fetch(url + 'sprites.json').then((r) => r.json()); }
+  async loadIndex(url) {
+    this.base = url;
+    [this.index, this.trans] = await Promise.all([fetch(url + 'sprites.json').then((r) => r.json()), fetch(url + 'translations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
+    this.remaps = new Map(); this.nearest = new Map();
+  }
+  // GZDoom translates truecolor graphics through the palette: nearest index, then the remap
+  remap(name) {
+    let m = this.remaps.get(name); if (m) return m;
+    const ranges = this.trans?.tables[name]; if (!ranges) return null;
+    m = Array.from({ length: 256 }, (_, i) => i);
+    for (let [lo, hi, a, b] of ranges) {
+      if (lo > hi) { [lo, hi] = [hi, lo]; [a, b] = [b, a]; }
+      if (lo === hi) { m[lo] = a; continue; }
+      let pal = a * 65536; const step = Math.trunc(((b - a) * 65536) / (hi - lo));
+      for (let i = lo; i <= hi; i++) { m[i] = pal >> 16; pal += step; }
+    }
+    this.remaps.set(name, m); return m;
+  }
+  palIndex(r, g, b) {
+    const k = (r << 16) | (g << 8) | b; let i = this.nearest.get(k); if (i !== undefined) return i;
+    const P = this.trans.palette; let best = 1e9; i = 0;
+    for (let j = 1; j < 256; j++) { const dr = P[j * 3] - r, dg = P[j * 3 + 1] - g, db = P[j * 3 + 2] - b, d = dr * dr + dg * dg + db * db; if (d < best) { best = d; i = j; if (!d) break; } }
+    this.nearest.set(k, i); return i;
+  }
+  async translateBitmap(bmP, name) {
+    const bm = await bmP, map = this.remap(name), P = this.trans.palette;
+    const w = bm.width, h = bm.height, c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(bm, 0, 0); bm.close();
+    const id = x.getImageData(0, 0, w, h), d = id.data;
+    for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const j = map[this.palIndex(d[i], d[i + 1], d[i + 2])]; d[i] = P[j * 3]; d[i + 1] = P[j * 3 + 1]; d[i + 2] = P[j * 3 + 2]; }
+    return createImageBitmap(id, { premultiplyAlpha: 'none' });
+  }
 
   // Load every frame of the given sprite prefixes into the atlas.
   async load(prefixes) {
     const gl = this.gl;
-    const want = [...new Set(prefixes)].filter((p) => this.index[p] && !this.frames.has(p));
-    const files = [...new Set(want.map((p) => this.index[p].file))];
+    const base = (p) => p.split(':')[0];
+    const want = [...new Set(prefixes)].filter((p) => this.index[base(p)] && !this.frames.has(p) && (!p.includes(':') || this.remap(p.split(':')[1])));
+    if (!want.length) { this.pages ||= []; return; }
+    const files = [...new Set(want.map((p) => this.index[base(p)].file))];
     const blobs = new Map(await Promise.all(files.map(async (f) => [f, await fetch(this.base + 'sprites/' + f).then((r) => r.blob())])));
     const items = [];
     for (const p of want) {
-      const e = this.index[p], blob = blobs.get(e.file);
-      for (const [name, [off, len, w, h, ox, oy]] of Object.entries(e.lumps)) items.push({ p, name, w, h, ox, oy, bm: createImageBitmap(blob.slice(off, off + len), { premultiplyAlpha: 'none' }) });
+      const e = this.index[base(p)], blob = blobs.get(e.file), tr = p.split(':')[1];
+      for (const [name, [off, len, w, h, ox, oy]] of Object.entries(e.lumps)) {
+        let bm = createImageBitmap(blob.slice(off, off + len), { premultiplyAlpha: 'none' });
+        if (tr) bm = this.translateBitmap(bm, tr);
+        items.push({ p, name, w, h, ox, oy, bm });
+      }
     }
     // shelf packing, tallest first
     items.sort((a, b) => b.h - a.h || b.w - a.w);

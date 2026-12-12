@@ -8,6 +8,7 @@ import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { readZip, readWad, decodeDoomPic, decodeFlat, encodePNG, imageInfo, parseTextureX, lumpName } from './lib.mjs';
 import { convertMap, packArrays } from './maps.mjs';
+import { parseTrnslate } from './translations.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = process.argv[2] || 'C:/Users/Azure/Documents/Pink Valley';
@@ -377,6 +378,8 @@ log('done');
   if (gz.get('language.def')) parse(gz.get('language.def').get().toString('latin1'));
   for (const [p, e] of mod) if (/(^|\/)language(\.[a-z]+)?$/i.test(p)) parse(e.get().toString('latin1'));
   fs.writeFileSync(path.join(OUT, 'language.json'), JSON.stringify(lang));
+  // TRNSLATE palette-range translations (A_SetTranslation) + the palette they index
+  { const tr = modLump('TRNSLATE'); fs.writeFileSync(path.join(OUT, 'translations.json'), JSON.stringify({ palette: [...PAL.subarray(0, 768)], tables: tr ? parseTrnslate(tr.toString('latin1')) : {} })); }
   log('language', Object.keys(lang).length, 'strings');
 }
 

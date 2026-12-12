@@ -31,12 +31,23 @@ export class Player {
 
   // cmd: {forward:-1..1, side:-1..1, run, jump, use, fly:{up,down}}
   tick(cmd) {
-    const a = this.mo, P = this.phys;
+    const a = this.mo, P = this.phys, W = this.world;
+    // palette flash counters (P_PlayerThink)
+    if (this.damageCount) this.damageCount--;
+    if (this.bonusCount) this.bonusCount--;
+    if (this.poisonCount && !(W.tic & 15)) { this.poisonCount -= 5; if (this.poisonCount < 0) this.poisonCount = 0; }
+    if (this.poison && a.health > 0) { const q = this.poison; if (++q.t >= q.period) { q.t = 0; W.damage(a, q.source || null, q.dmg, 'Poison', false); } if (--q.left <= 0) this.poison = null; }
+    if (a.powers) W.tickPowers(a);
+    if (this.camActor) {
+      const c = this.camActor; this.prev.x = c.x; this.prev.y = c.y; this.prev.z = this.viewz;
+      this.viewz = c.z + (c.camHeight ?? 0); if (!c.alive) this.camActor = null;
+      this.weapons.tick({}); return;
+    }
     this.prev.x = a.x; this.prev.y = a.y; this.prev.z = this.viewz;
     const onGround = a.z <= a.floorz + 0.01 || this.noclip;
     // Doom: forwardmove 25 walk / 50 run; thrust = move/32 per tic (x2048 fixed) scaled by speed
     const fm = cmd.forward * (cmd.run ? 50 : 25), sm = cmd.side * (cmd.run ? 40 : 24);
-    const k = this.speedMul / 32 * (onGround ? 1 : 0.00390625);
+    const k = this.speedMul * (a.powers ? W.speedFactor(a) : 1) / 32 * (onGround ? 1 : 0.00390625);
     const ca = Math.cos(a.angle), sa = Math.sin(a.angle);
     if (fm) { a.vx += ca * fm * k; a.vy += sa * fm * k; }
     if (sm) { a.vx += sa * sm * k; a.vy -= ca * sm * k; }
@@ -88,7 +99,7 @@ export class Player {
 
   // camera position interpolated between the last two tics
   camera(cam, frac) {
-    const a = this.mo;
+    const a = this.camActor || this.mo;
     cam.x = this.prev.x + (a.x - this.prev.x) * frac;
     cam.y = this.prev.y + (a.y - this.prev.y) * frac;
     cam.z = this.prev.z + (this.viewz - this.prev.z) * frac;

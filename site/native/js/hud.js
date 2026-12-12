@@ -1,4 +1,6 @@
 // Screen overlay: Print / HudMessage text and FadeTo blends (cheap DOM layer).
+// GZDoom's DamageToAlpha table (v_blend.cpp)
+const DTA = [0, 8, 16, 23, 30, 36, 42, 47, 53, 58, 62, 67, 71, 75, 79, 83, 87, 90, 94, 97, 100, 103, 107, 109, 112, 115, 118, 120, 123, 125, 128, 130, 133, 135, 137, 139, 141, 143, 145, 147, 149, 151, 153, 155, 157, 159, 160, 162, 164, 165, 167, 169, 170, 172, 173, 175, 176, 178, 179, 181, 182, 183, 185, 186, 187, 189, 190, 191, 192, 194, 195, 196, 197, 198, 200, 201, 202, 203, 204, 205, 206, 207, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 221, 222, 223, 224, 225, 226, 227, 228, 229, 229, 230, 231, 232, 233, 234, 235, 235, 236, 237];
 export class Hud {
   constructor(root) {
     this.root = root;
@@ -6,7 +8,10 @@ export class Hud {
     this.fade.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:rgba(0,0,0,0)';
     this.layer = document.createElement('div');
     this.layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;font:bold 22px/1.2 sans-serif;color:#fff;text-shadow:2px 2px 0 #000';
-    root.append(this.fade, this.layer);
+    this.blendEl = document.createElement('div');
+    this.blendEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:transparent';
+    root.append(this.blendEl, this.fade, this.layer);
+    this.fader = null; this.lastBlend = '';
     this.msgs = new Map(); this.time = 0;
     this.cur = [0, 0, 0, 0]; this.from = [0, 0, 0, 0]; this.to = [0, 0, 0, 0]; this.fadeT = 0; this.fadeDur = 0;
   }
@@ -17,7 +22,32 @@ export class Hud {
     return m;
   }
   pickup(text) { const m = this.el('pickup', text, 0.02, 0.03); m.e.style.transform = 'none'; m.e.style.textAlign = 'left'; m.e.style.font = 'bold 15px/1.2 sans-serif'; m.start = this.time; m.hold = 3; m.type = 0; }
-  flashPickup() { this.fade.animate([{ background: 'rgba(255,255,128,0.15)' }, { background: this.fade.style.background }], { duration: 120 }); }
+  // A_SetBlend: DFlashFader from (c1, a1) to (c2, a2) over secs
+  setBlend(c1, a1, c2, a2, secs) {
+    const rgb = (c) => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    this.fader = { from: [...rgb(c1), a1], to: [...rgb(c2), a2], t: 0, dur: Math.max(secs, 1e-6) };
+  }
+  // V_AddBlend compositing of the player's palette effects, like GZDoom's 2D blend
+  blendFrame(pl, W, dt) {
+    let r = 0, g = 0, b = 0, a = 0;
+    const add = (R, G, B, A) => { if (A <= 0) return; const a2 = a + (1 - a) * A, a3 = a / a2; r = r * a3 + R * (1 - a3); g = g * a3 + G * (1 - a3); b = b * a3 + B * (1 - a3); a = a2; };
+    const mo = pl.mo;
+    if (mo.powers) for (const p of mo.powers.values()) {
+      if (!p.blend) continue;
+      if (p.tics > 0 && p.tics <= 128 && p.tics & 8 && !p.info.flags['inventory.noscreenblink']) continue;
+      add(p.blend[0], p.blend[1], p.blend[2], p.blend[3]);
+    }
+    if (pl.bonusCount) add(0xd6 / 255, 0xba / 255, 0x45 / 255, Math.min(0.5, (pl.bonusCount << 3) / 255));
+    if (pl.damageCount) { const c = Math.min(pl.damageCount, 113); add(1, 0, 0, Math.min(175, DTA[c]) / 255); }
+    if (pl.poisonCount) add(0.04, 0.2571, 0, Math.min(pl.poisonCount, 64) / 93.2571428571);
+    if (this.fader) {
+      const f = this.fader; f.t += dt; const k = Math.min(1, f.t / f.dur);
+      add(f.from[0] + (f.to[0] - f.from[0]) * k, f.from[1] + (f.to[1] - f.from[1]) * k, f.from[2] + (f.to[2] - f.from[2]) * k, f.from[3] + (f.to[3] - f.from[3]) * k);
+      if (k >= 1) this.fader = null;
+    }
+    const css = a > 0.002 ? `rgba(${(r * 255) | 0},${(g * 255) | 0},${(b * 255) | 0},${Math.min(1, a).toFixed(3)})` : 'transparent';
+    if (css !== this.lastBlend) { this.lastBlend = css; this.blendEl.style.background = css; }
+  }
   print(text) { const m = this.el('print', text, 0.5, 0.3); m.start = this.time; m.hold = 3; m.type = 0; }
   hudMessage(o) {
     let x = o.x, y = o.y;

@@ -70,6 +70,7 @@ export class Audio {
   stopSound(origin, chan) { for (const e of [...this.playing]) if (e.origin === origin && (chan < 0 || (e.chan === (chan & 7)))) this.stopEntry(e); }
   soundVolume(origin, chan, v) { for (const e of this.playing) if (e.origin === origin && e.chan === (chan & 7)) { e.vol = v; this.place(e); } }
   sectorStop() {}
+  soundPitch(origin, chan, pitch) { for (const e of this.playing) if (e.origin === origin && e.chan === (chan & 7) && e.src?.playbackRate) e.src.playbackRate.value = pitch || 1; }
 
   place(e) {
     if (!e.gain) return;

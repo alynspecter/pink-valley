@@ -1,6 +1,7 @@
 // World services used by ACS and action specials.
 import { World } from './world.js';
 import { lineActivation, Specials } from './specials.js';
+import { parseColor } from './actions.js';
 import { LF } from './mapdata.js';
 
 const FIX = 65536, DEG = Math.PI / 180;
@@ -60,7 +61,7 @@ W.changeSky = async function (s1) { const bm = await this.textures.bitmapFor(s1.
 
 W.activateLine = function (actor, l, side, how) {
   const m = this.level.m, o = l * 12, flags = m.lineI[o + 4], sp = m.lineI[o + 5];
-  if (!sp || !lineActivation(flags, how, actor)) return false;
+  if (!sp || !lineActivation(flags, how, actor, sp)) return false;
   if (how === 'use' && side !== 0) return false;
   const args = Array.from(m.lineI.subarray(o + 6, o + 11));
   const ok = this.specials.exec(sp, args, actor, l, side, this.acs);
@@ -72,22 +73,176 @@ W.crossLine = function (actor, l, side) { this.activateLine(actor, l, side, 'cro
 
 // ---- inventory ----
 W.countInv = function (a, cls) { if (!a) return 0; if (cls.toLowerCase() === 'health') return a.health; return a.inv.get(cls.toLowerCase()) || 0; };
-W.giveInv = function (a, cls, n = 1) {
-  if (!a) return; cls = cls.toLowerCase(); const info = this.db.get(cls);
-  if (cls === 'health') { a.health += n; return; }
-  if (info && info.isA('health')) {
-    const amt = this.db.num(info, 'inventory.amount', 1) * n * (a.player && this.skillInfo?.healthfactor || 1);
-    const max = info.props['inventory.maxamount'] ? this.db.num(info, 'inventory.maxamount', 0) : this.db.num(a.info, 'health', 100);
-    if (a.health < max) a.health = Math.min(max, a.health + amt);
-    return;
+// Inventory.CallTryPickup for every kind of item the mod uses. Returns true when the item was taken.
+// opts.dropped: the item was dropped by a monster (ammo gives half)
+W.giveInv = function (a, cls, n = 1, opts = {}) {
+  if (!a || !a.inv) return false; cls = String(cls).toLowerCase(); const info = this.db.get(this.db.replacement.get(cls) || cls) || this.db.get(cls);
+  if (cls === 'health') { a.health += n; return true; }
+  if (!info) return false;
+  cls = info.name;
+  const N = (k, d) => this.db.num(info, k, d), player = !!a.player, sk = this.skillInfo || {};
+  const ignoreSkill = !!info.flags['inventory.ignoreskill'];
+  if (info.isA('health')) {
+    const amt = N('inventory.amount', 1) * Math.max(1, n) * (player && sk.healthfactor || 1);
+    const max = info.props['inventory.maxamount'] ? N('inventory.maxamount', 0) : this.db.num(a.info, 'health', 100);
+    if (a.health >= max && !info.flags['inventory.alwayspickup']) return false;
+    if (a.health < max) a.health = Math.min(max, a.health + Math.floor(amt));
+    return true;
   }
-  if (info && (info.isA('basicarmorpickup') || info.isA('basicarmorbonus'))) { this.giveArmor(a, info); return; }
-  if (info && a.player && info.isA('ammo') && this.skillInfo?.ammofactor && n > 0) n = Math.floor(n * this.skillInfo.ammofactor);
-  const max = info ? this.db.num(info, 'inventory.maxamount', info.isA('weapon') ? 1 : info.isA('powerupgiver') ? 25 : 1) : 0x7fffffff;
+  if (info.isA('basicarmorpickup') || info.isA('basicarmorbonus')) return this.giveArmor(a, info) || !!info.flags['inventory.alwayspickup'];
+  if (info.isA('custominventory')) return this.customPickup(a, info);
+  if (info.isA('powerup')) return this.givePower(a, info);
+  if (info.isA('backpackitem')) return this.giveBackpack(a, info);
+  if (info.isA('weaponpiece')) return this.giveWeaponPiece(a, info);
+  if (info.isA('weapon')) return this.giveWeapon(a, info, opts);
+  if (info.isA('ammo')) {
+    let amt = n;
+    if (opts.dropped) amt = Math.floor(amt * (sk.dropammofactor > 0 ? sk.dropammofactor : 0.5));
+    if (player && !ignoreSkill && sk.ammofactor && amt > 0) amt = Math.floor(amt * sk.ammofactor);
+    const max = this.ammoMax(a, info), cur = a.inv.get(cls) || 0;
+    if (cur >= max && !info.flags['inventory.alwayspickup']) return false;
+    a.inv.set(cls, Math.min(max, cur + amt));
+    if (player) this.player.onGive?.(info, amt);
+    return true;
+  }
+  const max = info.props['inventory.maxamount'] ? N('inventory.maxamount', 1) : info.isA('key') ? 1 : 1;
   const cur = a.inv.get(cls) || 0;
-  a.inv.set(cls, Math.min(max || 0x7fffffff, cur + n) || cur + n);
-  if (info && a.player) this.player.onGive?.(info, n);
+  if (cur >= max && !info.flags['inventory.alwayspickup'] && cur > 0) return false;
+  a.inv.set(cls, Math.min(max || 0x7fffffff, cur + Math.max(1, n)));
+  if (!cur && this.invLife(cls) !== null) { (a.invTick || (a.invTick = new Map())).set(cls, 0); }
+  if (player) this.player.onGive?.(info, n);
+  return true;
 };
+W.ammoMax = function (a, info) { return a.ammoMax?.get(info.name) ?? (this.db.num(info, 'inventory.maxamount', 0) || 0x7fffffff); };
+// Weapon.AddAmmo / AddExistingAmmo
+W.addAmmo = function (a, weapon, type, amount, existingOnly) {
+  if (!type || amount < 0) return false;
+  const ai = this.db.get(type); if (!ai) return false;
+  if (!weapon.flags['inventory.ignoreskill'] && a.player && this.skillInfo?.ammofactor) amount = Math.floor(amount * this.skillInfo.ammofactor);
+  const has = a.inv.has(ai.name), cur = a.inv.get(ai.name) || 0, max = this.ammoMax(a, ai);
+  if (existingOnly) { if (!has || cur >= max) return false; a.inv.set(ai.name, Math.min(max, cur + amount)); return true; }
+  if (cur < max || !has) a.inv.set(ai.name, Math.min(max, cur + amount));
+  return true;
+};
+W.giveWeapon = function (a, info, opts = {}) {
+  const A = this.weaponAmmo(info);
+  let g1 = A.give1, g2 = A.give2;
+  if (opts.dropped) { g1 = Math.floor(g1 / 2); g2 = Math.floor(g2 / 2); }
+  if (a.inv.has(info.name)) { // PickupForAmmo: only taken when it adds ammo
+    const got = (A.t1 ? this.addAmmo(a, info, A.t1, g1, true) : false) | (A.t2 ? this.addAmmo(a, info, A.t2, g2, true) : false);
+    return !!got || !!info.flags['inventory.alwayspickup'];
+  }
+  a.inv.set(info.name, 1);
+  if (A.t1) this.addAmmo(a, info, A.t1, g1, false);
+  if (A.t2) this.addAmmo(a, info, A.t2, g2, false);
+  if (a.player) this.player.onGive?.(info, 1);
+  return true;
+};
+W.weaponAmmo = function (w) {
+  if (w._ammo) return w._ammo;
+  const t = (k) => { const v = w.props[k]?.[0]; return v && v.toLowerCase() !== 'none' && this.db.get(v) ? v.toLowerCase() : null; };
+  const n = (k, d) => (w.props[k] ? parseFloat(w.props[k][0]) : d);
+  return (w._ammo = {
+    t1: t('weapon.ammotype') || t('weapon.ammotype1'), t2: t('weapon.ammotype2'),
+    use1: n('weapon.ammouse', n('weapon.ammouse1', 0)), use2: n('weapon.ammouse2', 0),
+    give1: n('weapon.ammogive', n('weapon.ammogive1', 0)), give2: n('weapon.ammogive2', 0),
+    opt: !!w.flags['weapon.ammo_optional'], altOpt: !!w.flags['weapon.alt_ammo_optional'],
+    both: !!w.flags['weapon.primary_uses_both'], altBoth: !!w.flags['weapon.alt_uses_both'], checkBoth: !!w.flags['weapon.ammo_checkboth'],
+    hasAlt: w.label('altfire') >= 0,
+  });
+};
+// BackpackItem: raise every ammo's capacity to its backpack maximum and give the backpack amount
+W.giveBackpack = function (a, info) {
+  const m = a.ammoMax || (a.ammoMax = new Map());
+  const first = !a.inv.has(info.name);
+  for (const name of Object.keys(this.db.raw)) {
+    const ai = this.db.get(name); if (!ai || !ai.parent || ai.parent.name !== 'ammo') continue;
+    const bmax = ai.props['ammo.backpackmaxamount'] ? this.db.num(ai, 'ammo.backpackmaxamount', 0) : 0;
+    if (first && bmax > this.ammoMax(a, ai)) m.set(ai.name, bmax);
+    let amt = this.db.num(ai, 'ammo.backpackamount', 0);
+    if (a.player && !ai.flags['inventory.ignoreskill'] && this.skillInfo?.ammofactor) amt = Math.floor(amt * this.skillInfo.ammofactor);
+    if (amt > 0 || a.inv.has(ai.name)) a.inv.set(ai.name, Math.min(this.ammoMax(a, ai), (a.inv.get(ai.name) || 0) + amt));
+  }
+  a.inv.set(info.name, 1);
+  return true;
+};
+// WeaponPiece: assemble the weapon once every numbered piece is held
+W.giveWeaponPiece = function (a, info) {
+  const wcls = info.props['weaponpiece.weapon']?.[0]?.toLowerCase(); if (!wcls) return false;
+  const num = this.db.num(info, 'weaponpiece.number', 1);
+  const pieces = a.pieces || (a.pieces = new Map());
+  const mask = pieces.get(wcls) || 0, bit = 1 << (num - 1);
+  if (mask & bit && a.inv.has(wcls)) return false;
+  pieces.set(wcls, mask | bit);
+  a.inv.set(info.name, 1);
+  let total = 0;
+  for (const name of Object.keys(this.db.raw)) { const pi = this.db.get(name); if (pi && pi.isA('weaponpiece') && pi.props['weaponpiece.weapon']?.[0]?.toLowerCase() === wcls) total = Math.max(total, this.db.num(pi, 'weaponpiece.number', 1)); }
+  const full = (1 << total) - 1;
+  if ((pieces.get(wcls) & full) === full && !a.inv.has(wcls)) this.giveWeapon(a, this.db.get(wcls));
+  return true;
+};
+// CustomInventory: run the Pickup state chain on the toucher (Fail = refuse)
+W.customPickup = function (a, info) {
+  const db = this.db, A = this.actions;
+  let id = db.findLabel(info.name, 'pickup');
+  if (id < 0) { a.inv.set(info.name, (a.inv.get(info.name) || 0) + 1); return true; } // no Pickup state: an ordinary item
+  const ctx = { state: id, info, p: null };
+  for (let guard = 0; guard < 256 && id >= 0; guard++) { // CallStateChain
+    const st = db.states[id]; ctx.state = id;
+    if (st.flowOnly) { if (st.fail) return false; if (st.stop || st.nextId < 0) return true; id = st.nextId; continue; }
+    if (st.action) { const r = A.run(a, st, ctx); if (r !== undefined && r >= 0 && r !== id) { id = r; continue; } }
+    if (st.next?.fail) return false;
+    if (st.nextId < 0 || st.nextId === id) return true;
+    id = st.nextId;
+  }
+  return true;
+};
+
+// ---- powerups (Powerup.InitEffect / DoEffect / EndEffect) ----
+W.givePower = function (a, info) {
+  let dur = this.db.num(info, 'powerup.duration', 0);
+  if (dur < 0) dur = -dur * 35;
+  const P = a.powers || (a.powers = new Map());
+  const cur = P.get(info.name);
+  if (cur) {
+    if (dur === 0) return true;
+    if (cur.tics > 128 && !info.flags['inventory.alwayspickup']) return false;
+    if (dur > cur.tics) cur.tics = dur;
+    return true;
+  }
+  const blend = powerColor(info.props['powerup.color']);
+  const cm = info.props['powerup.colormap']?.map(Number);
+  P.set(info.name, { info, tics: dur, blend, cm: cm && cm.length >= 6 ? cm : cm && cm.length === 3 ? [0, 0, 0, ...cm] : null, order: (this._powOrder = (this._powOrder || 0) + 1) });
+  a.inv.set(info.name, 1);
+  return true;
+};
+W.tickPowers = function (a) {
+  for (const [k, p] of a.powers) {
+    if (p.tics > 0 && --p.tics === 0) {
+      a.powers.delete(k); a.inv.delete(k);
+      const ds = p.info.props.deathsound?.[0]; if (ds && p.info.isA('powerdamage')) this.audio?.sound(ds, a, 1, 5, false, 0);
+    }
+  }
+  if (!a.powers.size) a.powers = null;
+};
+W.speedFactor = function (a) { let f = 1; if (a.powers) for (const p of a.powers.values()) if (p.info.isA('powerspeed')) f *= this.db.num(p.info, 'speed', 1.5); return f; };
+// current special colormap for the player's view: the newest colormap power that is not blinking off
+W.viewColormap = function (a) {
+  let best = null;
+  if (a?.powers) for (const p of a.powers.values()) {
+    if (!p.cm) continue;
+    if (p.tics > 0 && p.tics <= 128 && p.tics & 8 && !p.info.flags['inventory.noscreenblink']) continue;
+    if (!best || p.order > best.order) best = p;
+  }
+  return best ? best.cm : null;
+};
+function powerColor(v) {
+  if (!v) return null;
+  const name = String(v[0] || '').toLowerCase().replace(/"/g, '');
+  if (!name || name === 'none') return null;
+  const c = parseColor(name), alpha = v.length > 1 ? parseFloat(v[1]) : 1 / 3;
+  return alpha > 0 ? [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, Math.min(1, alpha)] : null;
+}
 W.takeInv = function (a, cls, n = 1) { if (!a) return; cls = cls.toLowerCase(); const cur = a.inv.get(cls) || 0; const v = Math.max(0, cur - n); if (v) a.inv.set(cls, v); else a.inv.delete(cls); if (a.player) this.player.onTake?.(cls); };
 W.clearInv = function (a) { if (a) a.inv.clear(); };
 W.hasKey = function (a, lock) { return true; };
@@ -106,7 +261,33 @@ W.spawnSpot = function (cls, spot, tid, ang, facing, forced) {
   }
   return n;
 };
-W.thingSpawn = function (spot, spawnId, ang, newTid) { return 0; };
+W.thingSpawn = function (spot, spawnId, ang, newTid) {
+  if (!this._spawnIds) { this._spawnIds = new Map(); for (const [n, c] of Object.entries(this.db.raw)) if (c.props.spawnid) { const id = +c.props.spawnid[0]; if (!this._spawnIds.has(id) || c.src !== 'gzdoom') this._spawnIds.set(id, n); } }
+  const cls = this._spawnIds.get(spawnId); if (!cls) return 0;
+  let n = 0;
+  for (const s of this.byTid(spot)) {
+    const t = this.spawn(cls, s.x, s.y, s.z, (ang / 256) * 2 * Math.PI);
+    if (!t) continue;
+    this.physics?.settle(t);
+    if (t.flags.solid && this.physics && !this.physics.checkPosition(t, t.x, t.y)) { t.destroy(); continue; }
+    t.tid = newTid; n++;
+  }
+  return n;
+};
+// Thing_Hate(hater, hatee, type): point the haters at a target
+W.thingHate = function (hater, hatee, type, activator) {
+  const haters = hater ? this.byTid(hater) : activator ? [activator] : [];
+  const targets = hatee ? this.byTid(hatee).filter((t) => t.alive && t.health > 0) : [];
+  for (const h of haters) {
+    if (!h.alive || h.health <= 0) continue;
+    if (!hatee) { h.hateTid = 0; continue; }
+    h.hateTid = hatee; h.hateType = type;
+    let best = null, bd = Infinity;
+    for (const t of targets) { const d = Math.hypot(t.x - h.x, t.y - h.y); if (d < bd) { bd = d; best = t; } }
+    if (best) { h.target = best; h.threshold = 100; h.flags.ambush = false; if (h.flags.dormant) {} else { const see = h.info.label('see'); if (see >= 0 && this.actions.inSequence(h, h.info.label('spawn'))) h.setState(see); } }
+  }
+  return 1;
+};
 
 // ---- actor properties ----
 W.setActorProperty = function (t, prop, v) {
@@ -197,16 +378,33 @@ W.damage = function (t, source, amount, type, force) {
   if (!t.flags.shootable && !force && !t.player) return;
   t.health -= amount;
   if (t.health <= 0) this.kill(t, source, type);
-  else if (t.player) this.hud?.flash?.(amount);
+  else if (t.player) t.player.damageCount = Math.min(100, (t.player.damageCount || 0) + amount);
 };
 W.kill = function (t, source, type) {
   t.flags.shootable = false; t.flags.solid = false; t.flags.corpse = true;
+  if (t.powers) { for (const k of t.powers.keys()) t.inv.delete(k); t.powers = null; } // powerups don't outlive their owner
   this.events?.died(t, source);
   if (t.special && t.flags.ismonster) this.specials.exec(t.special, t.args, source || t, -1, 0, this.acs);
   const lbl = type && type !== 'None' ? 'death.' + type.toLowerCase() : 'death';
   const id = t.info.label(lbl);
   if (id >= 0) t.setState(id); else t.destroy();
-  if (t.player) this.hud?.print?.('You died.');
+  if (t.player) this.obituary(t, source, type);
+};
+// ClientObituary: the killer's Obituary / HitObituary in the message area
+W.obituary = function (victim, source, type) {
+  const killer = source && source.flags?.missile ? source.target : source;
+  let msg = null;
+  if (killer && killer !== victim) {
+    const P = killer.info.props;
+    if (String(type).toLowerCase() === 'melee' && P.hitobituary) msg = P.hitobituary[0];
+    else if (P.obituary) msg = P.obituary[0];
+  }
+  if (!msg) msg = killer === victim ? '$OB_SUICIDE' : '$OB_DEFAULT';
+  msg = this.localize(msg);
+  if (!msg || msg === 'OB_DEFAULT') msg = '%o died.';
+  if (msg === 'OB_SUICIDE') msg = '%o suicides.';
+  msg = msg.replace(/%o/gi, 'Player').replace(/%k/gi, killer ? killer.info.displayName || killer.cls : '').replace(/%g/g, 'he').replace(/%h/g, 'him').replace(/%p/g, 'his').replace(/%s/g, 'his');
+  this.hud?.pickup?.(msg);
 };
 W.carry = function (s, dx, dy) { for (const a of this.actors) if (a.alive && a.sector === s && a.z <= a.floorz + 0.5 && !a.flags.nogravity) { a.vx += dx; a.vy += dy; } };
 W.exitLevel = function (secret, pos) { this.onExit?.(secret, pos); };
@@ -214,19 +412,70 @@ W.exitLevel = function (secret, pos) { this.onExit?.(secret, pos); };
 export { Specials };
 
 // ---- combat ----
+// AActor::GetMissileDamage(mask, add): plain numbers roll ((random & mask) + add) * damage; expressions are used as-is
+W.missileDamage = function (m, mask = 7, add = 1) {
+  const dp = m.info.props.damage; if (!dp) return m.damage | 0;
+  const v = parseFloat(dp[0]);
+  if (!isNaN(v) && /^\s*-?\d+(\.\d+)?\s*$/.test(dp[0])) return mask ? v * ((Math.floor(Math.random() * 256) & mask) + add) : v * add;
+  return this.actions.evalArg(m, dp.join(',')) | 0;
+};
+// a missile meets a shootable thing: PIT_CheckThing damage + blood
+W.missileHitThing = function (m, thing) {
+  if (!thing || !thing.flags.shootable) return;
+  if (m.flags.hittarget) m.target = thing;
+  if (m.flags.hittracer) m.tracer = thing;
+  const dmg = this.missileDamage(m, 7, 1);
+  const type = m.info.props.damagetype?.[0] || 'None';
+  if (dmg > 0) {
+    const before = thing.health;
+    this.damage(thing, m.target || m, dmg, type, false, m);
+    if (thing.health < before && !thing.flags.noblood && !m.flags.bloodlessimpact) this.spawnBlood(m.x, m.y, m.z, Math.atan2(m.vy, m.vx) + Math.PI, dmg, thing);
+    const pd = m.info.props.poisondamage; if (pd && thing.player) this.poison(thing, m.target, +pd[0], +(pd[1] ?? 0), +(pd[2] ?? 0));
+  }
+};
 W.explodeMissile = function (m, line, thing) {
   if (!m.alive || !m.flags.missile) return;
-  m.vx = m.vy = m.vz = 0; m.flags.missile = false;
-  if (thing && thing.flags.shootable) {
-    const dmgProp = m.info.props.damage;
-    let dmg = 0;
-    if (dmgProp) { const v = parseFloat(dmgProp[0]); if (!isNaN(v)) dmg = v * (1 + Math.floor(Math.random() * 8)); else dmg = this.actions.evalArg(m, dmgProp[0]) | 0; }
-    const type = m.info.props.damagetype?.[0] || 'None';
-    if (dmg) this.damage(thing, m.target || m, dmg, type);
+  if (thing) this.missileHitThing(m, thing);
+  if (!m.alive) return;
+  // impact lines (and push lines for +PUSHWALL)
+  if (line >= 0 && line !== undefined && this.level.m.lineI[line * 12 + 5]) {
+    const L = this.level.m, [x1, y1, x2, y2] = this.physics.lineXY(line);
+    const side = (m.x - x1) * (y2 - y1) - (m.y - y1) * (x2 - x1) > 0 ? 0 : 1;
+    if (m.flags.canpushwalls) this.activateLine(m, line, side, 'push');
+    else if (m.flags.activateimpact) this.activateLine(m.target || m, line, side, 'impact');
+    void L;
   }
+  m.vx = m.vy = m.vz = 0; m.flags.missile = false;
   const id = m.info.label('death');
   const snd = m.info.props.deathsound?.[0]; if (snd) this.audio?.sound(snd, m);
   if (id >= 0) m.setState(id); else m.destroy();
+};
+// rippers damage everything they pass through
+W.ripThing = function (m, t) {
+  if (t === m.target) return;
+  if (!t.flags.noblood) { const b = this.spawnBlood(m.x, m.y, m.z, m.angle + Math.PI, 0, t); if (b) { b.vx = m.vx / 2; b.vy = m.vy / 2; } }
+  this.audio?.sound('misc/ripslop', m, 1, 4, false, 1.001);
+  const dmg = this.missileDamage(m, 3, 2);
+  this.damage(t, m.target || m, dmg, m.info.props.damagetype?.[0] || 'None', false, m);
+  if (t.flags.pushable && !m.flags.cannotpush) { const pf = this.db.num(t.info, 'pushfactor', 0.25); t.vx += m.vx * pf; t.vy += m.vy * pf; }
+};
+// P_SpawnBlood: the victim's BloodType, sized by damage
+W.spawnBlood = function (x, y, z, ang, dmg, t) {
+  const cls = t?.info.props.bloodtype?.[0] || 'Blood';
+  const b = this.spawn(cls, x, y, z + ((Math.random() * 256 | 0) - (Math.random() * 256 | 0)) / 64, ang);
+  if (!b) return null;
+  b.vz = 2; b.target = t;
+  if (b.tics > 0) { b.tics -= Math.floor(Math.random() * 256) & 3; if (b.tics < 1) b.tics = 1; }
+  const sp = b.info.label('spawn'); let adv = dmg <= 12 && dmg >= 9 ? 1 : dmg < 9 ? 2 : 0;
+  if (sp >= 0 && adv) { const owner = this.db.states[sp].owner; let id = sp; while (adv-- > 0 && this.db.states[id + 1]?.owner === owner) id++; if (id !== sp) b.setState(id); }
+  this.physics?.settle(b);
+  return b;
+};
+// PoisonDamage on players: damage every period tics for duration tics (green screen)
+W.poison = function (t, source, dmg, duration, period) {
+  const p = t.player; if (!p || !dmg) return;
+  if (duration > 0) { p.poison = { dmg, left: duration, period: period > 0 ? period : 1, t: 0, source }; p.poisonCount = Math.min(64, (p.poisonCount || 0) + dmg * duration); }
+  else { p.poisonCount = Math.min(100, (p.poisonCount || 0) + dmg); p.poison = { dmg: 1, left: p.poisonCount, period: 1, t: 0, source }; }
 };
 W.radiusAttack = function (spot, source, dmg, dist, flags = 1, fulldist = 0) {
   for (const t of this.actors) {
@@ -288,19 +537,20 @@ W.touchItems = function (p) {
     const r = t.radius + p.radius;
     if (Math.abs(t.x - p.x) >= r || Math.abs(t.y - p.y) >= r) continue;
     if (t.z > p.z + p.height || t.z + t.height < p.z) continue;
+    if (t.flags.noblockmap) continue;
     const info = t.info;
-    if (info.isA('health')) {
-      const max = info.props['inventory.maxamount'] ? this.db.num(info, 'inventory.maxamount', 0) : this.db.num(p.info, 'health', 100);
-      if (p.health >= max && !info.flags['inventory.alwayspickup']) continue;
-    }
     if (!this.canPickup(p, info)) continue;
     const isNewWeapon = info.isA('weapon') && !p.inv.has(info.name);
-    const amount = info.isA('health') ? 1 : this.db.num(info, 'inventory.amount', 1);
-    this.giveInv(p, info.name, amount);
-    const snd = info.props['inventory.pickupsound']?.[0] || 'misc/i_pkup'; this.audio?.sound(snd, p, 1, 3);
-    const msg = info.props['inventory.pickupmessage']?.[0]; if (msg) this.hud?.pickup?.(this.localize(msg));
+    const amount = info.isA('health') ? 1 : t.amount ?? this.db.num(info, 'inventory.amount', 1);
+    if (!this.giveInv(p, info.name, amount, { dropped: !!t.flags.dropped })) continue;
+    if (!info.flags['inventory.quiet']) {
+      const snd = info.props['inventory.pickupsound']?.[0] || 'misc/i_pkup'; this.audio?.sound(snd, p, 1, 3, false, 0);
+      const msg = info.props['inventory.pickupmessage']?.[0]; if (msg) this.hud?.pickup?.(this.localize(msg));
+      if (!info.flags['inventory.noscreenflash'] && p.player) p.player.bonusCount = 6;
+    }
     if (t.special) { this.specials.exec(t.special, t.args, p, -1, 0, this.acs); t.special = 0; }
-    this.hud?.flashPickup?.(); if (isNewWeapon) this.sbar?.onGrin();
+    if (t.flags.countitem) this.foundItems = (this.foundItems || 0) + 1;
+    if (isNewWeapon) this.sbar?.onGrin();
     t.destroy();
   }
 };
@@ -312,11 +562,11 @@ W.giveArmor = function (a, info) {
   const icon = info.props['inventory.icon']?.[0] || '';
   if (info.isA('basicarmorpickup')) {
     if ((a.armor | 0) >= amt) return false;
-    a.armor = amt; a.armorSave = pct; a.armorIcon = icon; a.armorMaxAbsorb = this.db.num(info, 'armor.maxabsorb', 0);
+    a.armor = amt; a.armorSave = pct; a.armorIcon = icon; a.armorMaxAbsorb = this.db.num(info, 'armor.maxabsorb', 0); a.armorClass = info.name;
   } else {
     const max = this.db.num(info, 'armor.maxsaveamount', 200);
     if ((a.armor | 0) >= max) return false;
-    if (!a.armor) { a.armorSave = pct; a.armorIcon = icon; }
+    if (!a.armor) { a.armorSave = pct; a.armorIcon = icon; a.armorClass = info.name; }
     a.armor = Math.min(max, (a.armor | 0) + amt);
   }
   return true;
@@ -324,12 +574,17 @@ W.giveArmor = function (a, info) {
 W.canPickup = function (p, info) {
   if (info.isA('basicarmorpickup')) return (p.armor | 0) < this.db.num(info, 'armor.saveamount', 0) * (this.skillInfo?.armorfactor || 1);
   if (info.isA('basicarmorbonus')) return (p.armor | 0) < this.db.num(info, 'armor.maxsaveamount', 200) || !!info.flags['inventory.alwayspickup'];
-  if (info.isA('ammo')) { const max = this.db.num(info, 'inventory.maxamount', 0); return !max || (p.inv.get(info.name) || 0) < max; }
   return true;
 };
 {
   const dmg = W.damage;
   W.damage = function (t, source, amount, type = 'None', force) {
+    // PowerDamage on the attacker (passive=false): damage * 4 unless the powerup sets DamageFactor
+    const src = source && source.flags?.missile ? source.target : source;
+    if (src?.powers && amount > 0 && !force) for (const p of src.powers.values()) if (p.info.isA('powerdamage')) {
+      let k = 4; for (const f of p.info.props['damagefactor#all'] || []) { if (f.length === 1 || String(f[0]).toLowerCase() === String(type).toLowerCase()) { k = parseFloat(f[f.length - 1]); break; } }
+      const nd = Math.max(1, Math.floor(amount * k)); if (nd > amount) { const as = p.info.props.activesound?.[0]; if (as) this.audio?.sound(as, src, 1, 0, false, 0); } amount = nd;
+    }
     if (t.player && t.alive && !force) {
       if (this.skillInfo?.damagefactor) amount *= this.skillInfo.damagefactor;
       if (t.armor > 0 && String(type).toLowerCase() !== 'drowning') {

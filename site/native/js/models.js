@@ -8,7 +8,7 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec2 aUV;
 layout(location=2) in vec4 aM0; layout(location=3) in vec4 aM1; layout(location=4) in vec4 aM2; layout(location=5) in vec4 aM3;
 layout(location=6) in vec2 aSecAlpha;
-uniform mat4 uVP; uniform highp sampler2D uSectors; uniform float uLevelFog;
+uniform mat4 uVP; uniform highp sampler2D uSectors; uniform float uLevelFog; uniform float uExtraLight;
 out vec3 vWorld; out vec2 vUV;
 flat out float vLight; flat out vec3 vColor; flat out vec4 vFog; flat out float vAlpha;
 ivec2 at(int i, int w) { return ivec2(i % w, i / w); }
@@ -17,7 +17,7 @@ void main() {
   vec4 s0 = texelFetch(uSectors, at(sec * 3, 3072), 0);
   vec4 s1 = texelFetch(uSectors, at(sec * 3 + 1, 3072), 0);
   vec4 s2 = texelFetch(uSectors, at(sec * 3 + 2, 3072), 0);
-  float L = s0.x; float density = 0.0;
+  float L = clamp(s0.x + uExtraLight, 0.0, 255.0); float density = 0.0;
   if (s2.w > 0.5) density = s0.y != 0.0 ? s0.y : (uLevelFog != 0.0 ? uLevelFog : (s0.x < 248.0 ? clamp(255.0 - s0.x, 30.0, 255.0) : 0.0));
   vLight = L; vColor = s1.rgb; vFog = vec4(s2.rgb, density * (-1.442692 / 64000.0)); vAlpha = aSecAlpha.y;
   vec4 w = mat4(aM0, aM1, aM2, aM3) * vec4(aPos, 1.0);
@@ -29,10 +29,12 @@ precision highp float;
 in vec3 vWorld; in vec2 vUV;
 flat in float vLight; flat in vec3 vColor; flat in vec4 vFog; flat in float vAlpha;
 uniform sampler2D uTex; uniform vec3 uCam; uniform float uGlobVis;
+uniform vec4 uCMStart; uniform vec3 uCMRange;
 out vec4 frag;
 void main() {
   vec4 t = texture(uTex, vUV);
   if (t.a < 0.5) discard;
+  if (uCMStart.w > 0.5) { float g = dot(t.rgb, vec3(0.3, 0.56, 0.14)); frag = vec4(clamp(uCMStart.rgb + g * uCMRange, 0.0, 1.0), t.a * vAlpha); return; }
   float dist = distance(vWorld, uCam);
   float vis = min(uGlobVis / max(dist, 0.0001), 24.0 / 32.0);
   float shade = 2.0 - (vLight + 12.0) / 128.0;
@@ -141,7 +143,7 @@ export class Models {
     if (!groups.size) return;
     gl.useProgram(p.p);
     gl.uniformMatrix4fv(p.u.uVP, false, VP); gl.uniform3f(p.u.uCam, cam.x, cam.y, cam.z);
-    gl.uniform1f(p.u.uGlobVis, 40); gl.uniform1f(p.u.uLevelFog, level.levelFogDensity);
+    gl.uniform1f(p.u.uGlobVis, 40); gl.uniform1f(p.u.uLevelFog, level.levelFogDensity); renderer.setLook?.(p);
     gl.uniform1i(p.u.uTex, 0); gl.uniform1i(p.u.uSectors, 2);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, renderer.secTex); gl.activeTexture(gl.TEXTURE0);
     // one upload for every instance this frame (orphaned buffer), then each group points

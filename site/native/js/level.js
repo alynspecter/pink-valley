@@ -25,8 +25,9 @@ export class Level {
     this.fade = new Int32Array(nsec);
     this.fogDensity = new Int32Array(nsec);
     this.floorPic = new Int32Array(nsec); this.ceilPic = new Int32Array(nsec);
-    this.tag = new Int32Array(nsec);
+    this.tag = new Int32Array(nsec); this.secGravity = new Float32Array(nsec);
     for (let s = 0; s < nsec; s++) {
+      this.secGravity[s] = map.secF[s * 21 + 16] || 1;
       for (let k = 0; k < 6; k++) this.planes[s * 6 + k] = map.secF[s * 21 + k];
       this.texz[s * 2] = map.secF[s * 21 + 19]; this.texz[s * 2 + 1] = map.secF[s * 21 + 20];
       const I = s * 14;
@@ -139,8 +140,12 @@ export class Level {
           if (side === 0 && T[1]) this.lineSurfs[l].push(add({ kind: 'mid1', line: l, side, sd, tex: T[1] }, 4));
           continue;
         }
+        // a missing upper/lower texture against a sky ceiling/floor behind shows the sky (GZDoom SkyTop/SkyBottom)
+        const fs = m.sideI[sd * 9], bs = m.sideI[other * 9];
         if (T[0]) this.lineSurfs[l].push(add({ kind: 'upper', line: l, side, sd, tex: T[0] }, 4));
+        else if (this.tx.isSky(this.ceilPic[bs]) && !this.tx.isSky(this.ceilPic[fs])) this.lineSurfs[l].push(add({ kind: 'upper', line: l, side, sd, tex: this.ceilPic[bs], skyFill: true }, 4));
         if (T[2]) this.lineSurfs[l].push(add({ kind: 'lower', line: l, side, sd, tex: T[2] }, 4));
+        else if (this.tx.isSky(this.floorPic[bs]) && !this.tx.isSky(this.floorPic[fs])) this.lineSurfs[l].push(add({ kind: 'lower', line: l, side, sd, tex: this.floorPic[bs], skyFill: true }, 4));
         if (T[1]) this.lineSurfs[l].push(add({ kind: 'mid2', line: l, side, sd, tex: T[1], alpha: m.lineAlpha[l], wrap: !!(flags & LF.wrapmidtex) || !!(m.sideI[sd * 9 + 8] & SDF.wrapmidtex) }, 4));
       }
     }
@@ -209,7 +214,7 @@ export class Level {
   }
   surfPass(s) {
     const tex = this.surfTex(s);
-    if ((s.kind === 'ceil' || s.kind === 'floor') && this.tx.isSky(tex)) return PASS.SKY;
+    if ((s.kind === 'ceil' || s.kind === 'floor' || s.skyFill) && this.tx.isSky(tex)) return PASS.SKY;
     if (s.kind === 'ffplane' || s.kind === 'ffside') return s.ff.alpha < 255 ? PASS.TRANS : PASS.MASKED;
     if (s.kind === 'mid2') return s.alpha < 1 ? PASS.TRANS : PASS.MASKED;
     return PASS.OPAQUE;

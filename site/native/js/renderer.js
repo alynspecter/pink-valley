@@ -16,6 +16,7 @@ uniform highp sampler2D uTexInfo;
 uniform highp sampler2D uSectors;
 uniform highp sampler2D uScroll;
 uniform float uLevelFog;
+uniform float uExtraLight;
 out vec3 vWorld;
 out vec2 vUV;
 flat out float vLayer;
@@ -41,7 +42,7 @@ void main() {
     if (!foggy) { if ((aFlags & 4u) != 0u) rel -= 8.0; else if ((aFlags & 8u) != 0u) rel += 8.0; }
     L = s0.x + rel;
   }
-  L = clamp(L, 0.0, 255.0);
+  L = clamp(L + uExtraLight, 0.0, 255.0);
   vec3 color = s1.rgb;
   float density = 0.0;
   if (foggy) {
@@ -69,6 +70,7 @@ uniform float uGlobVis;
 uniform float uTime;
 uniform float uAlpha;
 uniform float uAlphaTest;
+uniform vec4 uCMStart; uniform vec3 uCMRange;
 out vec4 frag;
 void main() {
   vec2 uv = vUV;
@@ -79,6 +81,7 @@ void main() {
   }
   vec4 t = texture(uTex, vec3(uv, vLayer));
   if (t.a <= uAlphaTest) discard;
+  if (uCMStart.w > 0.5) { float g = dot(t.rgb, vec3(0.3, 0.56, 0.14)); frag = vec4(clamp(uCMStart.rgb + g * uCMRange, 0.0, 1.0), t.a * uAlpha); return; }
   float dist = distance(vWorld, uCam);
   // R_ZDoomColormap / R_DoomLightingEquation (no banding)
   float vis = min(uGlobVis / max(dist, 0.0001), 24.0 / 32.0);
@@ -216,6 +219,7 @@ export class Renderer {
   viewProj(cam) {
     const c = this.canvas, aspect = c.width / Math.max(1, c.height - (this.barH || 0));
     const fovRatio = aspect >= 1.333 ? 1.333 : aspect;
+    cam.fovK = (aspect / fovRatio) * 1.05 + 0.05; // tan(half horizontal fov) + margin, for sprite culling
     const fovy = 2 * Math.atan(Math.tan((90 * Math.PI) / 360) / fovRatio);
     const f = 1 / Math.tan(fovy / 2), near = 2, far = 40000;
     const P = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0];
@@ -241,21 +245,34 @@ export class Renderer {
     return M;
   }
 
+  // special colormap (powerups) and extralight (weapon flashes) for every pass
+  setLook(prog) {
+    const gl = this.gl, cm = this.colormap;
+    if (prog.u.uCMStart) { if (cm) { gl.uniform4f(prog.u.uCMStart, cm[0], cm[1], cm[2], 1); gl.uniform3f(prog.u.uCMRange, cm[3] - cm[0], cm[4] - cm[1], cm[5] - cm[2]); } else gl.uniform4f(prog.u.uCMStart, 0, 0, 0, 0); }
+    if (prog.u.uExtraLight) gl.uniform1f(prog.u.uExtraLight, (this.extralight || 0) * 8);
+  }
   drawSprites(cam, VP) {
     const gl = this.gl, sp = this.sprites, p = sp.prog;
     const n = this.world.emitSprites(cam, sp.vdata, sp.u32);
     this.stats.sprites = n;
     if (!n) return;
+    const C = this.world.spriteCounts;
     gl.bindVertexArray(sp.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, sp.vbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, sp.vdata, 0, n * 32);
     gl.useProgram(p.p);
     gl.uniformMatrix4fv(p.u.uVP, false, VP); gl.uniform3f(p.u.uCam, cam.x, cam.y, cam.z);
-    gl.uniform1f(p.u.uGlobVis, 40); gl.uniform1f(p.u.uLevelFog, this.level.levelFogDensity); gl.uniform1f(p.u.uAlphaTest, 0.5);
+    gl.uniform1f(p.u.uGlobVis, 40); gl.uniform1f(p.u.uLevelFog, this.level.levelFogDensity);
     gl.uniform1i(p.u.uTex, 0); gl.uniform1i(p.u.uSectors, 2);
+    this.setLook(p);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, sp.tex);
-    gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, 0);
-    this.stats.draws++;
+    if (C.opaque) { gl.uniform1f(p.u.uAlphaTest, 0.5); gl.drawElements(gl.TRIANGLES, C.opaque * 6, gl.UNSIGNED_INT, 0); this.stats.draws++; }
+    if (C.trans || C.add) {
+      gl.enable(gl.BLEND); gl.depthMask(false); gl.uniform1f(p.u.uAlphaTest, 0.004);
+      if (C.trans) { gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.drawElements(gl.TRIANGLES, C.trans * 6, gl.UNSIGNED_INT, C.opaque * 24); this.stats.draws++; }
+      if (C.add) { gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.drawElements(gl.TRIANGLES, C.add * 6, gl.UNSIGNED_INT, (C.opaque + C.trans) * 24); this.stats.draws++; }
+      gl.depthMask(true); gl.disable(gl.BLEND);
+    }
   }
 
   render(cam, time) {
@@ -286,6 +303,7 @@ export class Renderer {
     gl.uniform1f(w.u.uTime, time);
     gl.uniform1f(w.u.uLevelFog, L.levelFogDensity);
     gl.uniform1i(w.u.uTex, 0); gl.uniform1i(w.u.uTexInfo, 1); gl.uniform1i(w.u.uSectors, 2); gl.uniform1i(w.u.uScroll, 3);
+    this.setLook(w);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.tx.lookup);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.secTex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.scrollTex);
@@ -331,8 +349,8 @@ export class Renderer {
     const pl = this.world?.player;
     if (pl && this.weaponRenderer) {
       const sec = Math.max(0, pl.mo.sector), Lv = L.light[sec], c = L.lightColor[sec];
-      const shade = 2 - (Lv + 12) / 128, cm = Math.min(31, Math.max(0, (shade - 0.75) * 31));
-      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, barH, 1 - cm / 32,  [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255], this.frac ?? 1);
+      const shade = 2 - (Math.min(255, Lv + (this.extralight || 0) * 8) + 12) / 128, cm = Math.min(31, Math.max(0, (shade - 0.75) * 31));
+      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, barH, 1 - cm / 32,  [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255], this.frac ?? 1, this.colormap);
     }
   }
 }

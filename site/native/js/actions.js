@@ -31,10 +31,14 @@ const C = {
 const STYLES = ['none', 'normal', 'fuzzy', 'soultrans', 'optfuzzy', 'stencil', 'translucent', 'add', 'shaded', 'translucentstencil', 'shadow', 'subtract', 'addstencil', 'addshaded'];
 
 // ---- source translation --------------------------------------------------------
+// ZScript keywords are case-insensitive; JS's are not (only touch code outside string literals)
+const KW = /\b(if|else|return|while|for|do|break|continue|switch|case|default|true|false|null|let|int|double|bool|string|let)\b/gi;
+const lowerKeywords = (src) => src.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i & 1 ? part : part.replace(KW, (k) => k.toLowerCase()))).join('');
 function translate(src) {
-  return src
+  return lowerKeywords(src)
     .replace(/\b(random|frandom|randompick|frandompick)\s*\[[^\]]*\]/gi, '$1')
-    .replace(/\b(?:let|int|uint|double|float|bool|string|name|Actor|vector2|vector3|class<\w+>)\s+(?=[A-Za-z_]\w*\s*(=|;))/g, 'var ')
+    // locals must be block-scoped: a `var` inside with($) would write through to the scope proxy
+    .replace(/\b(?:let|int|uint|double|float|bool|string|name|Actor|vector2|vector3|class<\w+>)\s+(?=[A-Za-z_]\w*\s*(=|;|,))/g, 'let ')
     .replace(/\b(self|invoker)\s*\./gi, '')
     .replace(/~==/g, '==')
     .replace(/(^|[(,])\s*[A-Za-z_]\w*\s*:(?!:)/g, '$1')
@@ -67,6 +71,8 @@ export class Actions {
 
   lookup(k) {
     const lk = k.toLowerCase(), a = this.cur;
+    const cf = a && a.info.funcs?.[lk];
+    if (cf && cf.body !== undefined) return this.classFunc(a, lk, cf);
     const fn = this.fns[lk];
     if (fn) return (...args) => fn.call(this, a, ...args);
     if (lk in C) return C[lk];
@@ -106,6 +112,15 @@ export class Actions {
     a.vars[lk] = v;
   }
 
+  // call a mod-defined ZScript method on actor a
+  classFunc(a, name, cf) {
+    if (cf._f === undefined) {
+      const params = String(cf.args || '').split(',').map((p) => p.trim().split(/\s+/).pop()).filter((p) => p && /^[A-Za-z_]\w*$/.test(p));
+      try { cf._f = new Function('$', ...params, `with($){${translate(cf.body)}}`); } catch (e) { console.warn('compile failed:', name, e.message); cf._f = null; }
+    }
+    return (...args) => { if (!cf._f) return 0; const prev = this.cur; this.cur = a; try { return cf._f(this.scope, ...args); } finally { this.cur = prev; } };
+  }
+
   evalArg(a, s) {
     if (s === undefined || s === '') return undefined;
     if (/^-?\d+(\.\d+)?$/.test(s)) return +s;
@@ -126,7 +141,9 @@ export class Actions {
         if (f) { const r = f(this.scope); if (r !== undefined && r !== null) return this.toState(a, r); }
         return undefined;
       }
-      const fn = this.fns[act.fn.toLowerCase()];
+      const lk = act._lk || (act._lk = act.fn.toLowerCase());
+      const cf = a.info.funcs?.[lk];
+      const fn = cf && cf.body !== undefined ? ((x, ...v) => this.classFunc(x, lk, cf)(...v)) : this.fns[lk];
       if (!fn) { this.missing(act.fn); return undefined; }
       const args = act._args || (act._args = act.args.map((s) => (/^-?\d+(\.\d+)?$/.test(s) ? +s : /^"[^"]*"$/.test(s) ? s.slice(1, -1) : { src: s })));
       const vals = args.map((v) => (v && v.src !== undefined ? this.evalArg(a, v.src) : v));
@@ -143,7 +160,7 @@ export class Actions {
   toState(a, r) {
     if (r === undefined || r === null || r === false || r === true) return undefined;
     if (typeof r === 'number') return r >= 0 ? r : undefined;
-    if (typeof r === 'object' && r.state !== undefined) return r.state;
+    if (typeof r === 'object' && r.state !== undefined && r.world === undefined) return r.state; // a state jump, not a returned actor
     if (typeof r === 'string') { const id = this.findState(a, r); return id >= 0 ? id : undefined; }
     return undefined;
   }
@@ -168,6 +185,7 @@ export class Actions {
   angleTo(a, b) { return Math.atan2(b.y - a.y, b.x - a.x); }
   sight(a, b) { return b && this.W.physics ? this.W.physics.checkSight(a, b) : !!b; }
   rnd(n = 256) { return Math.floor(Math.random() * n); }
+  random2() { return this.rnd(256) - this.rnd(256); }
   sound(a, snd, chan, vol, loop, attn) { this.W.audio?.sound(snd, a, vol ?? 1, chan ?? 0, !!loop, attn ?? 1); }
   sndProp(a, k) { const v = a.info.props[k]; return v && v[0]; }
 
@@ -179,13 +197,64 @@ export class Actions {
     m.target = src; // missile owner
     const sp = this.W.db.num(info, 'speed', 10);
     m.vx = Math.cos(ang) * Math.cos(pitch) * sp; m.vy = Math.sin(ang) * Math.cos(pitch) * sp; m.vz = -Math.sin(pitch) * sp;
+    if (m.flags.floorhugger || m.flags.ceilinghugger) m.vz = 0;
     m.tracer = target; m.flags.missile = true;
-    this.W.physics?.settle(m);
     const snd = this.sndProp(m, 'seesound'); if (snd) this.sound(m, snd);
-    if (this.W.physics && !this.W.physics.checkPosition(m, m.x, m.y) && !m.flags.noclip) this.W.explodeMissile(m, this.W.physics.blockLine, this.W.physics.blockThing);
+    // P_CheckMissileSpawn: randomize tics, step a little forward (still inside the shooter's radius)
+    if (m.flags.randomize && m.tics > 0) { m.tics -= this.rnd(256) & 3; if (m.tics < 1) m.tics = 1; }
+    const maxd = src.radius ?? 0;
+    if (maxd > 0 && (m.vx || m.vy)) { let ax = m.vx, ay = m.vy, az = m.vz; do { ax *= 0.5; ay *= 0.5; az *= 0.5; } while (ax * ax + ay * ay >= maxd * maxd); m.x += ax; m.y += ay; m.z += az; }
+    this.W.physics?.settle(m);
+    if (this.W.physics && !m.flags.noclip && !this.W.physics.checkPosition(m, m.x, m.y)) this.W.explodeMissile(m, this.W.physics.blockLine, this.W.physics.blockThing);
     return m;
   }
   aimPitch(src, z, t) { if (!t) return 0; const d = this.dist(src, t) || 1; return -Math.atan2(t.z + t.height / 2 - z, d); }
+
+  // ---- player aiming (P_AimLineAttack / P_BulletSlope / P_SpawnPlayerMissile) ----
+  viewPitch(a) { return a.player ? -(a.player.pitch || 0) : a.pitch || 0; } // GZDoom sense: positive looks down
+  attackZ(a) { return a.z + a.height / 2 + (a.player ? this.W.db.num(a.info, 'player.attackzoffset', 8) : 8) - (a.floorClip || 0); }
+  aimLine(a, ang, range, vrange, z0 = this.attackZ(a)) {
+    const W = this.W, P = W.physics, base = this.viewPitch(a);
+    const res = { pitch: base, target: null };
+    if (!P) return res;
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    const wall = P.lineAttack(a, ang, range, z0, 0, true); // first solid wall (things ignored)
+    const maxD = wall.t * range;
+    let best = Infinity;
+    for (const t of W.actors) {
+      if (!t.alive || t === a || !t.flags.shootable || t.flags.noblockmap || (t.flags.friendly && a.player)) continue;
+      const d = rayBox(a.x, a.y, dx, dy, t.x, t.y, t.radius);
+      if (d < 0 || d > maxD || d >= best) continue;
+      const dd = Math.max(d, 1);
+      const ptop = -Math.atan2(t.z + t.height - z0, dd), pbot = -Math.atan2(t.z - z0, dd);
+      const lo = Math.max(ptop, base - vrange), hi = Math.min(pbot, base + vrange);
+      if (lo > hi) continue;
+      if (!P.checkSight(a, t)) continue;
+      best = d; res.target = t; res.pitch = (lo + hi) / 2;
+    }
+    return res;
+  }
+  autoaimRange(a) { const w = a.player?.weapons.weapon; return w && w.flags['weapon.noautoaim'] ? 0.5 * DEG : 35 * DEG; }
+  bulletSlope(a) {
+    const vr = this.autoaimRange(a);
+    let r;
+    for (const d of [0, 5.625, -5.625]) { r = this.aimLine(a, a.angle + d * DEG, 1024, vr); if (r.target) return r; }
+    return r;
+  }
+  // SpawnPlayerMissile: autoaim may turn the shot by 5.625 degrees
+  spawnPlayerMissile(a, cls, ang, ox, oy, height, noAutoaim) {
+    let an = ang, pitch = this.viewPitch(a), target = null;
+    if (!noAutoaim) {
+      const vr = this.autoaimRange(a);
+      for (const d of [0, 5.625, -5.625]) { const r = this.aimLine(a, ang + d * DEG, 1024, vr); if (r.target) { an = ang + d * DEG; pitch = r.pitch; target = r.target; break; } }
+    }
+    const z = a.z + a.height / 2 - (a.floorClip || 0) + (a.player ? this.W.db.num(a.info, 'player.attackzoffset', 8) - 4 : 4) + height;
+    const m = this.spawnMissile({ x: a.x + ox, y: a.y + oy, radius: a.radius }, cls, z, an, pitch, null);
+    if (m) { m.target = a; if (target && m.flags.seekermissile) m.tracer = target; }
+    return m;
+  }
+  isWeaponState() { return !!(this.ctx && this.ctx.p); }
+  useAmmo(a) { const w = a.player?.weapons; if (!w || !this.isWeaponState()) return true; return w.depleteAmmo(!!w.altFire, true); }
 
   // ---- the functions ---------------------------------------------------------------
   fns = {
@@ -260,25 +329,46 @@ export class Actions {
     setorigin(a, p) { if (p) { a.x = p.x; a.y = p.y; a.z = p.z; } },
 
     // attacks
-    a_custommissile(a, cls, z = 32, xy = 0, ang = 0, flags = 0, pitch = 0, ptr) {
-      const t = a.target;
+    // A_SpawnProjectile(missiletype, spawnheight=32, spawnofs_xy=0, angle=0, flags=0, pitch=0, ptr=AAPTR_TARGET)
+    a_custommissile(a, cls, z = 32, xy = 0, ang = 0, flags = 0, pitch = 0, ptr = 2) {
+      const t = this.ptr(a, ptr);
+      if (flags & 8 && t && t.health <= 0) return; // CMF_CHECKTARGETDEAD
       const ca = Math.cos(a.angle - Math.PI / 2), sa = Math.sin(a.angle - Math.PI / 2);
       const sx = a.x + ca * xy, sy = a.y + sa * xy, sz = a.z + z - (a.floorClip || 0);
-      const src = { x: sx, y: sy };
+      const src = { x: sx, y: sy, radius: a.radius };
       let ang2, pit;
-      if (flags & 128) ang2 = ang * DEG; else if (flags & 2 || !t) ang2 = a.angle + ang * DEG; else ang2 = Math.atan2(t.y - sy, t.x - sx) + ang * DEG;
-      if (flags & 16) pit = pitch * DEG; else if (flags & 32) pit = (t ? this.aimPitch(src, sz, t) : 0) + pitch * DEG; else pit = (flags & 2 || !t ? a.pitch : this.aimPitch(src, sz, t)) + 0;
-      if (flags & 8 && t && t.health <= 0) return;
-      const m = this.spawnMissile({ x: sx, y: sy, z: sz }, cls, sz, ang2, pit, t);
+      if (flags & 2 || !t) { // CMF_AIMDIRECTION (or no target): straight along the actor's facing
+        ang2 = flags & 128 ? ang * DEG : a.angle + ang * DEG;
+        pit = flags & 16 ? pitch * DEG : (a.pitch || 0) + pitch * DEG;
+      } else {
+        // P_SpawnMissileXYZ: velocity along source->target (feet to feet), corrected over the target's head
+        const info = this.W.db.get(this.W.db.replacement.get(String(cls).toLowerCase()) || cls); if (!info) return;
+        const ox = flags & 1 ? sx : a.x, oy = flags & 1 ? sy : a.y; // CMF_AIMOFFSET
+        let vx = t.x - ox, vy = t.y - oy, vz = t.z - a.z;
+        if (info.flags.floorhugger || info.flags.ceilinghugger) vz = 0;
+        else if (sz - a.z >= t.height) vz += t.height - sz + a.z;
+        ang2 = flags & 128 ? ang * DEG : Math.atan2(vy, vx) + ang * DEG;
+        pit = -Math.atan2(vz, Math.hypot(vx, vy) || 1);
+        if (flags & 16) pit = pitch * DEG; else if (flags & 32) pit += pitch * DEG;
+      }
+      const m = this.spawnMissile(src, cls, sz, ang2, pit, t);
       if (m) m.target = a;
     },
     a_spawnprojectile(a, ...args) { return this.fns.a_custommissile.call(this, a, ...args); },
-    a_firecustommissile(a, cls, ang = 0, useammo, xy = 0, z = 0, flags = 0, pitch = 0) {
-      const sz = a.z + (a.player?.viewHeight ?? 41) - 8 + z;
+    // A_FireProjectile(missiletype, angle=0, useammo=true, spawnofs_xy=0, spawnheight=0, flags=0, pitch=0)
+    a_firecustommissile(a, cls, ang = 0, useammo = 1, xy = 0, z = 0, flags = 0, pitch = 0) {
+      if (!a.player) return;
+      if (useammo && !this.useAmmo(a)) return;
+      if (!cls) return;
       const ca = Math.cos(a.angle - Math.PI / 2), sa = Math.sin(a.angle - Math.PI / 2);
-      const m = this.spawnMissile({ x: a.x + ca * xy, y: a.y + sa * xy }, cls, sz, a.angle + ang * DEG, (a.player?.pitch ? -a.player.pitch : 0) + pitch * DEG, null);
-      if (m) { m.target = a; m.x = a.x + ca * xy; m.y = a.y + sa * xy; }
+      const shoot = flags & 1 ? a.angle + ang * DEG : a.angle; // FPF_AIMATANGLE
+      const p = a.player, saved = p.pitch || 0; p.pitch = saved - pitch * DEG;
+      const m = this.spawnPlayerMissile(a, cls, shoot, ca * xy, sa * xy, z, !!(flags & 4));
+      p.pitch = saved;
+      if (m && !(flags & 1) && ang) { const sp = Math.hypot(m.vx, m.vy); m.angle += ang * DEG; m.vx = Math.cos(m.angle) * sp; m.vy = Math.sin(m.angle) * sp; }
+      return m;
     },
+    a_fireprojectile(a, ...args) { return this.fns.a_firecustommissile.call(this, a, ...args); },
     a_seekermissile(a, thresh = 0, maxturn = 0) {
       const t = a.tracer; if (!t || t.health <= 0) return;
       const want = this.angleTo(a, t); let d = want - a.angle; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
@@ -298,14 +388,70 @@ export class Actions {
       for (let i = 0; i < Math.max(1, num); i++) this.hitscan(a, a.angle + (Math.random() - 0.5) * 2 * spread * DEG, range, flags & 2 ? dmg : dmg * (1 + this.rnd(3)), puff, a.z + a.height / 2 + 8 - (a.floorClip || 0), this.aimPitch(a, a.z + a.height / 2, t));
     },
     a_posattack(a) { this.fns.a_custombulletattack.call(this, a, 22.5, 0, 1, 5); },
-    a_firebullets(a, sx = 0, sy = 0, num = 1, dmg = 5, puff, flags = 0, range = 8192) {
-      const n = num < 0 ? 1 : num || 1;
-      for (let i = 0; i < n; i++) this.hitscan(a, a.angle + (num === 1 && !(flags & 1) ? 0 : (Math.random() - 0.5) * 2 * sx * DEG), range, flags & 2 ? dmg : dmg * (1 + this.rnd(3)), puff, a.z + (a.player?.viewHeight ?? 41) - 8, -(a.player?.pitch || 0));
+    // A_FireBullets(spread_xy, spread_z, numbullets, damage, pufftype, flags=FBF_USEAMMO, range=0, missile, spawnheight=32, spawnofs_xy=0)
+    a_firebullets(a, sx = 0, sy = 0, num = 1, dmg = 5, puff, flags = 1, range = 0, missile, mh = 32, mxy = 0) {
+      const p = a.player; if (!p) return;
+      const w = p.weapons;
+      if (flags & 1 && w.weapon && this.isWeaponState() && !w.depleteAmmo(!!w.altFire, true)) return;
+      if (!range) range = 8192;
+      const slope = flags & 8 ? 0 : this.bulletSlope(a).pitch; // FBF_NOPITCH
+      const z0 = this.attackZ(a), bang = a.angle;
+      const snd = w.weapon && w.weapon.props.attacksound?.[0]; if (snd) this.sound(a, snd, 1);
+      const shot = (an, pi) => {
+        this.hitscan(a, an, range, flags & 2 ? dmg : dmg * (1 + this.rnd(3)), puff, z0, pi);
+        if (missile) { const ca = Math.cos(a.angle - Math.PI / 2), sa = Math.sin(a.angle - Math.PI / 2); this.spawnPlayerMissile(a, missile, bang, ca * mxy, sa * mxy, mh - 32, true); }
+      };
+      if ((num === 1 && !w.refire) || num === 0) shot(bang, slope);
+      else {
+        const n = num < 0 ? 1 : num;
+        for (let i = 0; i < n; i++) {
+          if (flags & 4) shot(bang + sx * DEG, slope + sy * DEG); // FBF_EXPLICITANGLE
+          else shot(bang + sx * DEG * this.random2() / 255, slope + sy * DEG * this.random2() / 255);
+        }
+      }
     },
-    a_custompunch(a, dmg = 2, norandom, flags = 0, puff, range = 64) { this.hitscan(a, a.angle, range || 64, norandom ? dmg : dmg * (1 + this.rnd(8)), puff, a.z + (a.player?.viewHeight ?? 41) - 8, -(a.player?.pitch || 0)); },
-    a_saw(a, fs, hs, dmg = 2) { this.hitscan(a, a.angle, 65, dmg * (1 + this.rnd(10)), null, a.z + 32, -(a.player?.pitch || 0)); },
-    a_m_saw(a) { this.fns.a_saw.call(this, a); },
-    a_customrailgun(a, dmg = 0) { this.hitscan(a, a.angle, 8192, dmg, null, a.z + 32, 0); },
+    // A_CustomPunch(damage, norandom, flags=CPF_USEAMMO, pufftype, range=0, lifesteal, lifestealmax, armorbonustype, meleesound, misssound)
+    a_custompunch(a, dmg = 2, norandom = 0, flags = 1, puff, range = 0, lifesteal = 0, lifestealmax = 0, armorbonus, meleesound, misssound) {
+      const p = a.player; if (!p) return;
+      if (!norandom) dmg *= 1 + this.rnd(8);
+      const ang = a.angle + this.random2() * (5.625 / 256) * DEG;
+      if (!range) range = 64;
+      const aim = this.aimLine(a, ang, range, 35 * DEG);
+      if (flags & 1 && aim.target && this.isWeaponState() && !p.weapons.depleteAmmo(!!p.weapons.altFire, true)) return;
+      const hit = this.hitscan(a, ang, range, dmg, puff, this.attackZ(a), aim.pitch, 'Melee');
+      if (!hit || !hit.thing) { if (misssound) this.sound(a, misssound, 1); return; }
+      if (lifesteal > 0) { const max = lifestealmax || this.W.db.num(a.info, 'health', 100); if (a.health < max) a.health = Math.min(max, a.health + Math.floor(dmg * lifesteal)); }
+      const snd = meleesound || p.weapons.weapon?.props.attacksound?.[0]; if (snd) this.sound(a, snd, 1);
+      if (!(flags & 16)) a.angle = Math.atan2(hit.thing.y - a.y, hit.thing.x - a.x); // CPF_NOTURN
+      if (flags & 4) a.flags.justattacked = true; // CPF_PULLIN
+    },
+    // A_Saw(fullsound, hitsound, damage=2, pufftype, flags=0, range=0, spread_xy=2.8125, spread_z=0, lifesteal, lifestealmax)
+    a_saw(a, full = 'weapons/sawfull', hitsnd = 'weapons/sawhit', dmg = 2, puff, flags = 0, range = 0, sxy = 2.8125, sz = 0, lifesteal = 0, lifestealmax = 0) {
+      const p = a.player; if (!p) return;
+      if (!range) range = 65; // SAWRANGE
+      const ang = a.angle + this.random2() * (sxy / 255) * DEG;
+      const aim = this.aimLine(a, ang, range, 35 * DEG);
+      if (!(flags & 8)) dmg *= 1 + this.rnd(10); // SF_NORANDOM
+      const w = p.weapons;
+      if (!aim.target) {
+        if (!(flags & 512) && this.isWeaponState()) w.depleteAmmo(!!w.altFire, true); // SF_NOUSEAMMOMISS
+        this.hitscan(a, ang, range + 1, 0, puff, this.attackZ(a), aim.pitch);
+        if (full) this.sound(a, full, 1);
+        return;
+      }
+      if (!(flags & 16) && this.isWeaponState()) w.depleteAmmo(!!w.altFire, true); // SF_NOUSEAMMO
+      this.hitscan(a, ang, range, dmg, puff, this.attackZ(a), aim.pitch, 'Melee');
+      if (lifesteal > 0) { const max = lifestealmax || this.W.db.num(a.info, 'health', 100); if (a.health < max) a.health = Math.min(max, a.health + Math.floor(dmg * lifesteal)); }
+      if (hitsnd) this.sound(a, hitsnd, 1);
+      if (!(flags & 1)) { // SF_NOTURN: turn toward the target, 4.5 degrees at most
+        const t = aim.target, want = Math.atan2(t.y - a.y, t.x - a.x); let d = want - a.angle; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        const lim = 4.5 * DEG; a.angle += d < 0 ? Math.max(d, -lim) : Math.min(d, lim);
+      }
+      if (!(flags & 4)) a.flags.justattacked = true; // SF_NOPULLIN
+    },
+    a_m_saw(a, full = 'weapons/sawfull', hitsnd = 'weapons/sawhit', dmg = 2) { const t = a.target; if (!t) return; a.angle = this.angleTo(a, t); if (this.inMelee(a)) { this.W.damage(t, a, dmg * (1 + this.rnd(8)), 'Melee'); if (hitsnd) this.sound(a, hitsnd, 1); } else if (full) this.sound(a, full, 1); },
+    a_railattack(a, dmg = 0, xy = 0, useammo = 1) { if (useammo && a.player && !this.useAmmo(a)) return; this.hitscan(a, a.angle, 8192, dmg, null, this.attackZ(a), a.player ? this.bulletSlope(a).pitch : 0); },
+    a_customrailgun(a, dmg = 0) { this.hitscan(a, a.angle, 8192, dmg, null, a.z + 32, a.target ? this.aimPitch(a, a.z + 32, a.target) : 0); },
     a_explode(a, dmg = -1, dist = -1, flags = 1, alert, fulldist = 0) {
       if (dmg < 0) { dmg = this.W.db.num(a.info, 'damage', 128) || 128; } if (dist < 0) dist = dmg;
       this.W.radiusAttack(a, a.target || a, dmg, dist, flags, fulldist);
@@ -315,7 +461,14 @@ export class Actions {
     },
     a_skullattack(a, speed = 20) { const t = a.target; if (!t) return; a.flags.skullfly = true; a.angle = this.angleTo(a, t); a.vx = Math.cos(a.angle) * speed; a.vy = Math.sin(a.angle) * speed; const d = this.dist(a, t) / speed || 1; a.vz = (t.z + t.height / 2 - a.z) / d; },
     a_painattack(a, cls = 'LostSoul') { if (a.target) { a.angle = this.angleTo(a, a.target); const s = this.W.spawn(cls, a.x + Math.cos(a.angle) * (a.radius + 8), a.y + Math.sin(a.angle) * (a.radius + 8), a.z + 8, a.angle); if (s) { s.target = a.target; this.fns.a_skullattack.call(this, s); } } },
-    a_skullpop(a) {},
+    // A_SkullPop: the player's view rides a bloody skull thrown from the corpse
+    a_skullpop(a, cls = 'BloodySkull') {
+      const m = this.W.spawn(cls, a.x, a.y, a.z + 48, a.angle);
+      if (!m) return;
+      m.vx = this.random2() / 128; m.vy = this.random2() / 128; m.vz = 2 + this.rnd(256) / 1024;
+      this.W.physics?.settle(m);
+      if (a.player) { a.player.camActor = m; m.camHeight = this.W.db.num(m.info, 'player.viewheight', 0) || m.height * 0.5; }
+    },
     a_givetotarget(a, cls, n = 1) { if (a.target) this.W.giveInv(a.target, cls, n); },
     a_giveinventory(a, cls, n = 1, ptr) { const t = this.ptr(a, ptr); if (t) this.W.giveInv(t, cls, n || 1); },
     a_takeinventory(a, cls, n = 0, flags, ptr) { const t = this.ptr(a, ptr); if (t) this.W.takeInv(t, cls, n || 0x7fffffff); },
@@ -351,13 +504,18 @@ export class Actions {
     },
     a_setspeed(a, s, ptr) { const t = this.ptr(a, ptr); if (t) t.speed = s; },
     a_changeflag(a, flag, v) { flag = String(flag).toLowerCase().replace(/^.*\./, ''); a.flags[flag] = !!v; if (flag === 'solid' && this.W.physics) { if (v) this.W.physics.linkThing(a); } },
-    a_setrenderstyle(a, alpha, style) { a.alpha = alpha; a.renderStyle = typeof style === 'number' ? STYLES[style] || 'normal' : String(style).toLowerCase(); },
+    a_setrenderstyle(a, alpha, style) { a.alpha = alpha; a.renderStyle = typeof style === 'number' ? STYLES[style] || 'normal' : String(style).toLowerCase().replace(/["']/g, ''); },
     a_settranslucent(a, alpha, mode = 0) { a.alpha = alpha; a.renderStyle = mode === 1 ? 'add' : mode === 2 ? 'none' : alpha < 1 ? 'translucent' : 'normal'; },
     a_fadeout(a, step = 0.1, remove = 1) { a.alpha -= step; if (a.alpha <= 0 && remove) a.destroy(); },
     a_fadein(a, step = 0.1) { a.alpha = Math.min(1, a.alpha + step); },
     a_setscale(a, sx, sy, ptr) { const t = this.ptr(a, ptr) || a; t.scaleX = sx; t.scaleY = sy || sx; },
     a_setsize(a, r, h) { if (r >= 0) a.radius = r; if (h >= 0) a.height = h; },
-    a_settranslation() {}, a_setblend() {}, a_setcrosshair() {}, a_light1() {}, a_light2() {}, a_light0() {}, colorset() {}, a_playerskincheck() {},
+    a_settranslation(a, name) { const n = String(name || '').toLowerCase(); a.translation = n && this.W.translations?.[n] ? n : null; if (a.translation && a.sprite) this.W.requestTranslated?.(a.sprite + ':' + n); },
+    a_setblend(a, c1, alpha, tics, c2, alpha2 = 0) { if (a.player) this.W.hud?.setBlend?.(parseColor(c1), alpha, parseColor(c2 ?? 0), alpha2, tics / 35); },
+    a_setcrosshair(a, n) { if (a.player) a.player.crosshair = n; },
+    a_light(a, n) { if (a.player) a.player.extralight = Math.max(-20, Math.min(20, n | 0)); },
+    a_light0(a) { if (a.player) a.player.extralight = 0; }, a_light1(a) { if (a.player) a.player.extralight = 1; }, a_light2(a) { if (a.player) a.player.extralight = 2; },
+    a_playerskincheck() {},
     a_startfire(a) { this.sound(a, 'vile/firestrt'); }, a_firecrackle(a) { this.sound(a, 'vile/firecrkl'); },
 
     // sound
@@ -366,13 +524,13 @@ export class Actions {
     a_playsoundex(a, snd, chan, loop, attn) { this.sound(a, snd, typeof chan === 'number' ? chan : 0, 1, loop); },
     a_stopsound(a, chan = 4) { this.W.audio?.stopSound(a, chan); },
     a_stopallsounds(a) { this.W.audio?.stopSound(a, -1); },
-    a_soundpitch() {}, a_soundvolume(a, chan, vol) { this.W.audio?.soundVolume(a, chan, vol); },
+    a_soundpitch(a, chan, pitch) { this.W.audio?.soundPitch?.(a, chan, pitch); }, a_soundvolume(a, chan, vol) { this.W.audio?.soundVolume(a, chan, vol); },
 
     // weapons (player sprites) — handled by the weapon system when present
     a_weaponready(a, f) { a.player?.weapons.weaponReady(f); }, a_lower(a, s) { return a.player?.weapons.lower(s); }, a_raise(a, s) { return a.player?.weapons.raise(s); },
-    a_refire(a, label) { return a.player?.weapons.refireCheck(label); }, a_clearrefire(a) { if (a.player) a.player.weapons.refire = 0; }, a_gunflash(a, label) { a.player?.weapons.gunFlash(label); },
-    a_jumpifnoammo(a, label) { const w = a.player?.weapons.weapon; if (!w) return; const am = w.props['weapon.ammotype']?.[0]; const use = this.W.db.num(w, 'weapon.ammouse', 1); if (am && this.W.countInv(a, am) < use) return this.findState(a, label); },
-    a_checkreload() {}, a_openshotgun2(a) { this.sound(a, 'weapons/sshoto'); }, a_loadshotgun2(a) { this.sound(a, 'weapons/sshotl'); }, a_closeshotgun2(a) { this.sound(a, 'weapons/sshotc'); },
+    a_refire(a, label, autoSwitch = 1) { if (this.isWeaponState()) return a.player?.weapons.refireCheck(label, !!autoSwitch); }, a_clearrefire(a) { if (a.player) a.player.weapons.refire = 0; }, a_gunflash(a, label) { a.player?.weapons.gunFlash(label); },
+    a_jumpifnoammo(a, label) { const w = a.player?.weapons; if (!w?.weapon || !this.isWeaponState()) return; if (!w.checkAmmo(w.altFire ? 1 : 0, false, true)) return this.findState(a, label); },
+    a_checkreload(a) { const w = a.player?.weapons; if (w?.weapon) w.checkAmmo(w.altFire ? 1 : 0, true); }, a_openshotgun2(a) { this.sound(a, 'weapons/sshoto'); }, a_loadshotgun2(a) { this.sound(a, 'weapons/sshotl'); }, a_closeshotgun2(a) { this.sound(a, 'weapons/sshotc'); },
     a_cposrefire(a) { if (this.rnd(256) < 40) return; const t = a.target; if (!t || t.health <= 0 || !this.sight(a, t)) return a.info.label('see'); },
   };
 
@@ -472,15 +630,34 @@ export class Actions {
     a.moveDir = 8;
   }
 
-  hitscan(a, ang, range, dmg, puff, z, pitch) {
-    const W = this.W, P = W.physics; if (!P) return;
+  // P_LineAttack: damage, blood or puff, impact lines
+  hitscan(a, ang, range, dmg, puff, z, pitch, type = 'Hitscan') {
+    const W = this.W, P = W.physics; if (!P) return null;
     const hit = P.lineAttack(a, ang, range, z, pitch);
-    const puffCls = puff || 'BulletPuff';
-    if (hit && hit.thing) {
-      W.damage(hit.thing, a, dmg, 'None');
-      if (!hit.thing.flags.noblood) W.spawn(W.db.get('blood') ? 'Blood' : puffCls, hit.x, hit.y, hit.z, 0);
-      else W.spawn(puffCls, hit.x, hit.y, hit.z, 0);
-    } else if (hit) W.spawn(puffCls, hit.x, hit.y, hit.z, 0);
+    if (!hit) return null;
+    const puffCls = puff || 'BulletPuff', pinfo = W.db.get(W.db.replacement.get(String(puffCls).toLowerCase()) || puffCls);
+    const dtype = pinfo?.props.damagetype?.[0] || (type === 'Melee' ? 'Melee' : 'None');
+    const spawnPuff = (x, y, zz) => {
+      if (!pinfo) return null;
+      const m = W.spawn(pinfo, x, y, zz + this.random2() / 64, ang + Math.PI);
+      if (!m) return null;
+      m.target = a;
+      if (m.flags.randomize && m.tics > 0) { m.tics -= this.rnd(256) & 3; if (m.tics < 1) m.tics = 1; }
+      if (type === 'Melee') { const id = m.info.label('melee'); if (id >= 0) m.setState(id); }
+      return m;
+    };
+    if (hit.thing) {
+      const t = hit.thing;
+      if (pinfo?.flags.hittracer) a.tracer = t;
+      const bleed = !t.flags.noblood && !t.flags.invulnerable && !t.flags.dormant && !pinfo?.flags.bloodlessimpact;
+      if (!bleed || pinfo?.flags.puffonactors || pinfo?.flags.alwayspuff) spawnPuff(hit.x, hit.y, hit.z);
+      if (dmg) W.damage(t, a, dmg, dtype);
+      if (bleed && dmg) W.spawnBlood?.(hit.x, hit.y, hit.z, ang + Math.PI, dmg, t);
+    } else {
+      if (hit.line >= 0 && type !== 'Melee') W.activateLine?.(a, hit.line, hit.side ?? 0, 'impact');
+      spawnPuff(hit.x, hit.y, hit.z);
+    }
+    return hit;
   }
 
   dropItems(a) {
@@ -488,4 +665,31 @@ export class Actions {
     const cls = d[0], chance = d.length > 1 ? +d[1] : 255;
     if (chance >= 255 || this.rnd(256) <= chance) { const m = this.W.spawn(cls, a.x, a.y, a.z + a.height / 2, 0); if (m) { m.flags.dropped = true; m.vz = 5; m.vx = (Math.random() - 0.5) * 4; m.vy = (Math.random() - 0.5) * 4; this.W.physics?.settle(m); } }
   }
+}
+
+// Doom-style ray vs. axis-aligned box (the blockmap's view of an actor); entry distance or -1
+function rayBox(ox, oy, dx, dy, cx, cy, r) {
+  let t0 = -Infinity, t1 = Infinity;
+  for (const [o, d, lo, hi] of [[ox, dx, cx - r, cx + r], [oy, dy, cy - r, cy + r]]) {
+    if (Math.abs(d) < 1e-12) { if (o < lo || o > hi) return -1; continue; }
+    let a = (lo - o) / d, b = (hi - o) / d; if (a > b) { const t = a; a = b; b = t; }
+    if (a > t0) t0 = a; if (b < t1) t1 = b; if (t0 > t1) return -1;
+  }
+  if (t1 < 0) return -1;
+  return Math.max(0, t0);
+}
+export { rayBox };
+
+// GZDoom V_GetColor for action arguments: "rr gg bb" (2 hex digits each, extra digits ignored), "#rrggbb", "rrggbb", names, ints
+const NAMED = { black: 0, white: 0xffffff, red: 0xff0000, green: 0x00ff00, blue: 0x0000ff, yellow: 0xffff00, purple: 0xa020f0, cyan: 0x00ffff, gold: 0xffd700, gray: 0xbebebe, grey: 0xbebebe, orange: 0xffa500, brown: 0xa52a2a, pink: 0xffc0cb, none: 0 };
+export function parseColor(v) {
+  if (typeof v === 'number') return v & 0xffffff;
+  const s = String(v ?? '').trim();
+  if (!s) return 0;
+  if (s[0] === '#') { if (s.length === 7) return parseInt(s.slice(1), 16) || 0; if (s.length === 4) return parseInt(s[1] + s[1] + s[2] + s[2] + s[3] + s[3], 16) || 0; return 0; }
+  if (/^[0-9a-f]{6}$/i.test(s)) return parseInt(s, 16);
+  if (NAMED[s.toLowerCase()] !== undefined) return NAMED[s.toLowerCase()];
+  const parts = s.split(/\s+/); let c = 0;
+  for (let i = 0; i < 3; i++) { const p = parts[i] || ''; const h = p.length === 1 ? p + p : p.slice(0, 2); c = (c << 8) | (parseInt(h || '0', 16) || 0); }
+  return c;
 }

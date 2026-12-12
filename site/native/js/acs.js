@@ -265,7 +265,7 @@ export class ACSVM {
   callFunc(fn, a, r) {
     const W = this.W;
     switch (fn) {
-      case 19: return 0; // GetArmorType
+      case 19: { const p = W.player?.mo; return p && p.armor > 0 && String(p.armorClass || '').toLowerCase() === this.str(a[0]).toLowerCase() ? 1 : 0; } // GetArmorType
       case 20: return W.spawnSpot(this.str(a[0]), a[1], a[2], a[3], false, true);
       case 21: return W.spawnSpot(this.str(a[0]), a[1], a[2], 0, true, true);
       case 22: { const t = W.tidOrActivator(a[0], r.activator)[0]; return t ? +(W.getActorProperty(t, a[1]) === a[2]) : 0; }
