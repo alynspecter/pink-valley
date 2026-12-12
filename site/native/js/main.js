@@ -17,6 +17,7 @@ import { Audio } from './audio.js';
 import { Events } from './events.js';
 import { Gfx, StatusBar } from './statusbar.js';
 import { Menu, settings } from './menu.js';
+import { Models } from './models.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -51,6 +52,8 @@ async function boot() {
   world.textures = tx; world.renderer = r; world.mapName = mapName;
   world.specials = new Specials(world);
   const spawnInfo = world.spawnMapThings(map);
+  const models = new Models(gl, compile, DATA); await models.load(); r.models = models;
+  for (const c of new Set(world.actors.map((a) => a.cls))) models.loadClass(c);
   await sprites.load(world.spritePrefixes());
   r.world = world; r.sprites = sprites;
   const t4 = performance.now();
@@ -88,7 +91,7 @@ async function boot() {
   [world.language] = await Promise.all([fetch(DATA + 'language.json').then((x) => x.json()), world.audio.load()]);
   // silence when the tab is hidden; resume when visible again
   document.addEventListener('visibilitychange', () => { const a = world.audio; if (document.hidden) { a.ctx?.suspend(); a.music.pause(); } else { a.ctx?.resume(); if (a.musicName) a.music.play().catch(() => {}); } });
-  world.loadClassSprites = (info) => { const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
+  world.loadClassSprites = (info) => { models.loadClass(info.name); const set = new Set(); for (let c = info; c; c = c.parent) for (const f of db.raw[c.name].frames) if (f.sprite && f.sprite.length === 4) set.add(f.sprite); const need = [...set].filter((p) => !sprites.frames.has(p)); if (need.length) world.spriteLoad = (world.spriteLoad || Promise.resolve()).then(() => sprites.load(need)); };
   world.events = new Events(world);
   // preload sprites for everything the gore handlers (and what they spawn) can create
   const closure = (roots) => {

@@ -156,7 +156,7 @@ export class World {
     const rx = sy, ry = -cy; // camera right
     let q = 0; const max = sp.maxQuads;
     for (const a of this.actors) {
-      if (!a.alive || a.player || a.sprite === 'TNT1' || a.flags.invisible || a.renderStyle === 'none') continue;
+      if (!a.alive || a.player || a.modelDrawn || a.sprite === 'TNT1' || a.flags.invisible || a.renderStyle === 'none') continue;
       const dx = a.x - cam.x, dy = a.y - cam.y;
       if (dx * cy + dy * sy < -64) continue; // behind the camera
       const ang = Math.atan2(dy, dx);

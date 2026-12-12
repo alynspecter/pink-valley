@@ -313,6 +313,7 @@ export class Renderer {
       gl.useProgram(w.p);
     }
 
+    if (this.world && this.models) this.models.draw(this.world, cam, VP, this, this.level);
     if (this.world && this.sprites?.tex) this.drawSprites(cam, VP);
     gl.useProgram(w.p); gl.bindVertexArray(this.vao);
 

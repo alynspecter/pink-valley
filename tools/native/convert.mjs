@@ -460,3 +460,62 @@ log('done');
   fs.writeFileSync(path.join(OUT, 'skills.json'), JSON.stringify(skills));
   log('skills', skills.map((s) => s.name).join(' | '));
 }
+
+// ---- 3D models (MODELDEF + OBJ) -------------------------------------------------------------
+{
+  const text = modLump('Modeldef.txt').toString('latin1').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const toks = [...text.matchAll(/"([^"]*)"|\{|\}|[^\s{}"]+/g)].map((m) => (m[1] !== undefined ? { s: m[1], q: true } : { s: m[0] }));
+  const byPath = new Map(); for (const [p, e] of mod) byPath.set(p.toLowerCase(), e);
+  const find = (dir, name) => byPath.get((dir ? dir.replace(/\/?$/, '/') : '') + name.toLowerCase()) || byPath.get(name.toLowerCase());
+  const dir = path.join(OUT, 'models'); fs.mkdirSync(dir, { recursive: true });
+  for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f));
+  const meshes = new Map(), skins = new Map(), defs = {};
+  const objToBin = (txt) => {
+    const v = [], vt = [], out = [];
+    for (const line of txt.split(/\r?\n/)) {
+      const p = line.trim().split(/\s+/);
+      if (p[0] === 'v') v.push([+p[1], +p[2], -(+p[3])]); // RealignVector: z *= -1
+      else if (p[0] === 'vt') vt.push([+p[1], 1 - (+p[2] || 0)]); // FixUV
+      else if (p[0] === 'f') {
+        const idx = p.slice(1).map((s) => { const [a, b] = s.split('/'); const ai = +a, bi = +b; return [ai < 0 ? v.length + ai : ai - 1, b ? (bi < 0 ? vt.length + bi : bi - 1) : -1]; });
+        for (let k = 1; k + 1 < idx.length; k++) for (const [vi, ti] of [idx[0], idx[k], idx[k + 1]]) { const P = v[vi] || [0, 0, 0], T = vt[ti] || [0, 0]; out.push(P[0], P[1], P[2], T[0], T[1]); }
+      }
+    }
+    return Buffer.from(new Float32Array(out).buffer);
+  };
+  let i = 0;
+  while (i < toks.length) {
+    if (toks[i].s.toLowerCase() !== 'model') { i++; continue; }
+    const cls = toks[i + 1].s.toLowerCase(); i += 2;
+    if (toks[i]?.s !== '{') continue; i++;
+    const d = { path: '', models: {}, skins: {}, scale: [1, 1, 1], offset: [0, 0, 0], angle: 0, pitch: 0, roll: 0, flags: [], frames: [] };
+    while (i < toks.length && toks[i].s !== '}') {
+      const k = toks[i++].s.toLowerCase(), num = () => +toks[i++].s;
+      if (k === 'path') d.path = toks[i++].s;
+      else if (k === 'model') { const n = num(); d.models[n] = toks[i++].s; }
+      else if (k === 'skin') { const n = num(); d.skins[n] = toks[i++].s; }
+      else if (k === 'scale') d.scale = [num(), num(), num()];
+      else if (k === 'offset') d.offset = [num(), num(), num()];
+      else if (k === 'zoffset') d.offset[2] = num();
+      else if (k === 'angleoffset') d.angle = num();
+      else if (k === 'pitchoffset') d.pitch = num();
+      else if (k === 'rolloffset') d.roll = num();
+      else if (k === 'frameindex') { const spr = toks[i++].s.toUpperCase(), fr = toks[i++].s.toUpperCase(); d.frames.push([spr, fr, num(), num()]); }
+      else if (/^[a-z_]+$/.test(k)) d.flags.push(k);
+    }
+    i++;
+    // meshes + skins for model slot 0 (all the mod uses)
+    const slots = {};
+    for (const [n, file] of Object.entries(d.models)) {
+      const key = (d.path + '/' + file).toLowerCase();
+      if (!meshes.has(key)) { const e = find(d.path, file); meshes.set(key, e ? (() => { const id = `m${meshes.size}.bin`; const b = objToBin(e.get().toString('latin1')); fs.writeFileSync(path.join(dir, id), b); return { id, tris: b.length / 60 }; })() : null); }
+      const sk = d.skins[n]; let skin = null;
+      if (sk) { const skey = (d.path + '/' + sk).toLowerCase(); if (!skins.has(skey)) { const e = find(d.path, sk); let id = null; if (e) { const b = e.get(); const ext = b[0] === 0x89 ? 'png' : b[0] === 0xff ? 'jpg' : 'png'; id = `s${skins.size}.${ext}`; fs.writeFileSync(path.join(dir, id), b); } skins.set(skey, id); } skin = skins.get(skey); }
+      if (meshes.get(key)) slots[n] = { mesh: meshes.get(key).id, skin };
+    }
+    (defs[cls] ||= []).push({ slots, scale: d.scale, offset: d.offset, angle: d.angle, pitch: d.pitch, roll: d.roll, flags: d.flags, frames: d.frames });
+  }
+  fs.writeFileSync(path.join(OUT, 'models.json'), JSON.stringify(defs));
+  const bytes = fs.readdirSync(dir).reduce((s, f) => s + fs.statSync(path.join(dir, f)).size, 0);
+  log('models', Object.keys(defs).length, 'classes,', [...meshes.values()].filter(Boolean).length, 'meshes,', [...skins.values()].filter(Boolean).length, 'skins,', (bytes / 1e6).toFixed(1) + 'MB; missing meshes', [...meshes].filter(([, v]) => !v).map(([k]) => k).join(' '), '| missing skins', [...skins].filter(([, v]) => !v).map(([k]) => k).join(' '));
+}

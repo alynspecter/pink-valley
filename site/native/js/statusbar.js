@@ -24,7 +24,7 @@ const WHITE = '#fff';
 export class StatusBar {
   constructor(canvas, world, gfx) {
     this.c = canvas; this.ctx = canvas.getContext('2d'); this.W = world; this.gfx = gfx;
-    this.blocks = +(localStorage.getItem('pv.screenblocks') || 10);
+    this.blocks = +(localStorage.getItem('pv.hudsize') || 11); // the mod is played with its fullscreen HUD
     this.sig = ''; this.dirty = true;
     gfx.onload = () => { this.dirty = true; };
     // mugshot state
@@ -33,7 +33,7 @@ export class StatusBar {
     for (let l = 0; l < 5; l++) gfx.preload([0, 1, 2].map((i) => `STFST${l}${i}`).concat([`STFTL${l}0`, `STFTR${l}0`, `STFOUCH${l}`, `STFEVL${l}`, `STFKILL${l}`]));
     gfx.preload(['STFDEAD0', 'STFGOD0']);
   }
-  setBlocks(n) { this.blocks = Math.max(3, Math.min(12, n)); localStorage.setItem('pv.screenblocks', this.blocks); this.dirty = true; }
+  setBlocks(n) { this.blocks = Math.max(3, Math.min(12, n)); localStorage.setItem('pv.hudsize', this.blocks); this.dirty = true; }
   // height in device pixels covered by the normal status bar (the 3D view sits above it)
   barHeight(H) { return this.blocks <= 10 ? Math.round((32 * H) / 200) : 0; }
 
@@ -153,7 +153,7 @@ export class StatusBar {
   // statusbar fullscreen, fullscreenoffsets: negative x/y count from the right/bottom
   drawFull(v, W, H) {
     if (!v.playing) return; // ININVENTORY ISPLAYING, 1
-    const k = this.hudScale > 0 ? this.hudScale : Math.max(1, Math.round(H / 360)), sx = k, sy = k * 1.2; // hud_aspectscale
+    const k = this.hudScale > 0 ? this.hudScale : Math.max(1, H / 400), sx = k, sy = k * 1.2; // matches the real game's HUD size (640x400 base), hud_aspectscale
     this.X = (x) => (x < 0 ? W + x * sx : x * sx); this.Y = (y) => (y < 0 ? H + y * sy : y * sy);
     // mugshot / numbers place their origin then extend right/down in HUD units
     const at = (fn, x, y) => { const bx = this.X(x), by = this.Y(y); this.X = (xx) => bx + (xx - x) * sx; this.Y = (yy) => by + (yy - y) * sy; fn(); this.X = (xx) => (xx < 0 ? W + xx * sx : xx * sx); this.Y = (yy) => (yy < 0 ? H + yy * sy : yy * sy); };
