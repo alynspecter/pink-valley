@@ -11,6 +11,10 @@ on:
       link_opt:
         description: wasm-opt level for the final link (-O1 .. -O3)
         default: -O2
+      profiling:
+        description: keep function names in the wasm (for profiling; bigger file)
+        type: boolean
+        default: false
 
 env:
   ZDOOMWEB_REPO: https://github.com/nbarkhina/ZDoomWeb.git
@@ -52,6 +56,10 @@ jobs:
           source emsdk/emsdk_env.sh
           cd zdw
           mkdir -p dist
+          if [ "${{ inputs.profiling }}" = "true" ]; then
+            sed -i 's/^LINKFLAGS := \\/LINKFLAGS := --profiling-funcs \\/' Makefile
+            grep -n "^LINKFLAGS" Makefile
+          fi
           if ! make -j"$(nproc)" LINK_OPT="${{ inputs.link_opt }}" > build.log 2>&1; then
             tail -n 80 build.log
             echo "::warning::link with ${{ inputs.link_opt }} failed; retrying the link with -O1"
