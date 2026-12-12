@@ -357,8 +357,106 @@ log('done');
       lang[m[2].toUpperCase()] = val;
     }
   };
-  for (const p of ['language.def', 'language.csv']) if (gz.get(p) && p.endsWith('.def')) parse(gz.get(p).get().toString('latin1'));
+  // language.csv: Identifier, Remarks, Filter, default(English), ...; game filters override
+  {
+    const t = gz.get('language.csv').get().toString('utf8'), rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"') q = true; else if (c === ',') { row.push(f); f = ''; } else if (c === '\n') { row.push(f.replace(/\r$/, '')); rows.push(row); row = []; f = ''; } else f += c;
+    }
+    const head = rows[0].map((h) => h.trim().toLowerCase()), iId = head.indexOf('identifier'), iF = head.indexOf('filter'), iD = head.indexOf('default');
+    const later = [];
+    for (const r of rows.slice(1)) {
+      const id = (r[iId] || '').trim(); if (!id) continue;
+      const filt = (r[iF] || '').trim().toLowerCase(), val = (r[iD] || '').replace(/\r/g, '').replace(/\\n/g, '\n');
+      if (!filt) lang[id.toUpperCase()] = val; else if (/doom/.test(filt)) later.push([id.toUpperCase(), val]);
+    }
+    for (const [k, v] of later) lang[k] = v;
+  }
+  if (gz.get('language.def')) parse(gz.get('language.def').get().toString('latin1'));
   for (const [p, e] of mod) if (/(^|\/)language(\.[a-z]+)?$/i.test(p)) parse(e.get().toString('latin1'));
   fs.writeFileSync(path.join(OUT, 'language.json'), JSON.stringify(lang));
   log('language', Object.keys(lang).length, 'strings');
+}
+
+// ---- HUD / menu graphics and fonts ------------------------------------------------------------
+{
+  const gz = readZip(fs.readFileSync(path.join(SRC, 'gzdoom.pk3')));
+  const dir = path.join(OUT, 'gfx'); fs.mkdirSync(dir, { recursive: true });
+  for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f));
+  const gfx = {};
+  const put = (name, b) => {
+    name = name.toUpperCase().replace(/\.(PNG|LMP)$/, '');
+    if (!b || !b.length || gfx[name]) return;
+    let out, info = imageInfo(b);
+    if (info && info.png) out = b;
+    else { const pic = decodeDoomPic(Buffer.from(b), PAL); if (!pic) return; out = encodePNG(pic.w, pic.h, pic.rgba, pic.ox, pic.oy); info = pic; }
+    fs.writeFileSync(path.join(dir, name + '.png'), out);
+    gfx[name] = [info.w, info.h, info.ox, info.oy];
+  };
+  for (const [p, e] of mod) if (/^graphics\/[^/]+$/i.test(p)) put(lumpName(p), e.get());
+  for (const n of ['stfbany', 'stkeys6', 'stkeys7', 'stkeys8']) { const e = gz.get('graphics/' + n + '.png'); if (e) put(n, e.get()); }
+  // inventory icons (sprites / graphics)
+  const actors = JSON.parse(fs.readFileSync(path.join(OUT, 'actors.json')));
+  for (const c of Object.values(actors.classes)) {
+    const ic = c.props['inventory.icon']?.[0]; if (!ic) continue;
+    const n = ic.toUpperCase(); if (gfx[n]) continue;
+    const e = modNS.SPRITES?.get(n) || modNS.GRAPHICS?.get(n);
+    if (e) put(n, e.get()); else { const l = iwadNS.S.get(n); if (l) put(n, l.data); }
+  }
+  // FON2 fonts -> atlas PNG + metrics
+  const fon2 = (b) => {
+    const height = b.readUInt16LE(4), first = b[6], last = b[7], constW = b[8], palSize = b[10] + 1, flags = b[11];
+    let p = 12; if (flags & 1) p += 2;
+    const n = last - first + 1, widths = [];
+    if (constW) { const w = b.readUInt16LE(p); p += 2; for (let i = 0; i < n; i++) widths.push(w); }
+    else for (let i = 0; i < n; i++) { widths.push(b.readUInt16LE(p)); p += 2; }
+    const raw = b.subarray(p, p + palSize * 3); p += palSize * 3;
+    // GZDoom treats FON2 colours as a luminance ramp it remaps to a text colour; store it as gray
+    const lum = (i) => raw[i * 3] * 0.299 + raw[i * 3 + 1] * 0.587 + raw[i * 3 + 2] * 0.114;
+    let lo = 1e9, hi = -1; for (let i = 1; i < palSize; i++) { lo = Math.min(lo, lum(i)); hi = Math.max(hi, lum(i)); }
+    const pal = Buffer.alloc(palSize * 3);
+    for (let i = 1; i < palSize; i++) { const g = Math.round(64 + (191 * (lum(i) - lo)) / Math.max(1, hi - lo)); pal[i * 3] = pal[i * 3 + 1] = pal[i * 3 + 2] = g; }
+    const total = widths.reduce((s, w) => s + w, 0), W = Math.max(1, total + n), rgba = Buffer.alloc(W * height * 4);
+    const chars = {}; let x = 0;
+    for (let i = 0; i < n; i++) {
+      const w = widths[i]; if (!w) continue;
+      const px = Buffer.alloc(w * height); let o = 0;
+      while (o < px.length) { const c = b.readInt8(p++); if (c >= 0) { for (let k = 0; k <= c && o < px.length; k++) px[o++] = b[p++]; } else if (c !== -128) { const v = b[p++]; for (let k = 0; k < 1 - c && o < px.length; k++) px[o++] = v; } }
+      for (let yy = 0; yy < height; yy++) for (let xx = 0; xx < w; xx++) { const c = px[yy * w + xx]; if (!c) continue; const q = (yy * W + x + xx) * 4; rgba[q] = pal[c * 3]; rgba[q + 1] = pal[c * 3 + 1]; rgba[q + 2] = pal[c * 3 + 2]; rgba[q + 3] = 255; }
+      chars[first + i] = [x, w]; x += w + 1;
+    }
+    return { png: encodePNG(W, height, rgba), meta: { height, chars, space: widths[32 - first] || Math.max(4, height / 3 | 0) } };
+  };
+  const fonts = {};
+  for (const [id, lump] of [['BIGFONT', 'DBIGFONT'], ['SMALLFONT', 'SMALLFNT']]) {
+    const b = modLump(lump); if (!b) continue;
+    const f = fon2(Buffer.from(b)); fs.writeFileSync(path.join(dir, 'FONT_' + id + '.png'), f.png); fonts[id] = f.meta;
+  }
+  // gzdoom INDEXFONT: 4x6 cell sheet starting at '0'
+  { const e = gz.get('fonts/indexfont/0030.png'); if (e) { const b = e.get(), info = imageInfo(b); fs.writeFileSync(path.join(dir, 'FONT_INDEXFONT.png'), b); const chars = {}; const cols = info.w / 4; for (let i = 0; i < cols * (info.h / 6); i++) chars[0x30 + i] = [(i % cols) * 4, 4, ((i / cols) | 0) * 6]; fonts.INDEXFONT = { height: 6, chars, space: 4, cell: true }; } }
+  // HUDFONT_DOOM: STTNUM0-9, STTMINUS, STTPRCNT
+  fonts.HUDFONT_DOOM = { glyphs: Object.fromEntries([...'0123456789'].map((d) => [d.charCodeAt(0), 'STTNUM' + d]).concat([[45, 'STTMINUS'], [37, 'STTPRCNT']])) };
+  fs.writeFileSync(path.join(OUT, 'gfx.json'), JSON.stringify({ gfx, fonts }));
+  log('gfx', Object.keys(gfx).length, 'images; fonts', Object.keys(fonts).join(' '));
+}
+
+// ---- skills (ZMAPINFO) -------------------------------------------------------------------------
+{
+  const text = modLump('ZMAPINFO').toString('latin1').replace(/\/\/.*$/gm, '');
+  const skills = [];
+  for (const m of text.matchAll(/^\s*skill\s+(\w+)\s*\{([^}]*)\}/gim)) {
+    const s = { id: m[1] };
+    for (const l of m[2].split(/\r?\n/)) {
+      const kv = /^\s*(\w+)\s*(?:=\s*(.+?))?\s*$/.exec(l); if (!kv) continue;
+      const k = kv[1].toLowerCase(); let v = kv[2] === undefined ? true : kv[2].replace(/^"|"$/g, '');
+      if (k === 'spawnfilter') v = { baby: 1, easy: 2, normal: 3, hard: 4, nightmare: 5 }[String(v).toLowerCase()] || +v;
+      else if (/factor$/.test(k)) v = +v;
+      s[k] = v;
+    }
+    skills.push(s);
+  }
+  fs.writeFileSync(path.join(OUT, 'skills.json'), JSON.stringify(skills));
+  log('skills', skills.map((s) => s.name).join(' | '));
 }

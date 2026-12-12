@@ -15,6 +15,8 @@ import { Actions } from './actions.js';
 import { WeaponRenderer } from './weapon.js';
 import { Audio } from './audio.js';
 import { Events } from './events.js';
+import { Gfx, StatusBar } from './statusbar.js';
+import { Menu, settings } from './menu.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -25,7 +27,10 @@ async function boot() {
   const r = new Renderer(canvas);
   const gl = r.gl;
   const maps = await fetch(DATA + 'maps.json').then((x) => x.json());
-  const mapName = (params.get('map') || 'A_NEW_DAY').toUpperCase();
+  const title = !params.get('map');
+  const mapName = (params.get('map') || 'TITLEMAP').toUpperCase();
+  const skills = await fetch(DATA + 'skills.json').then((x) => x.json());
+  const skillIndex = Math.max(0, Math.min(skills.length - 1, +(params.get('skill') ?? sessionStorage.getItem('pv.skill') ?? 2)));
   const info = maps.find((m) => m.lump.toUpperCase() === mapName) || {};
   const tx = new Textures(gl);
   const t0 = performance.now();
@@ -40,6 +45,7 @@ async function boot() {
   const t3 = performance.now();
   r.setLevel(level, tx);
   const world = new World(db, level, sprites);
+  const sk = skills[skillIndex] || {}; world.skillIndex = skillIndex; world.skill = sk.spawnfilter || 3; world.skillInfo = sk;
   const phys = new Physics(level, world); world.physics = phys;
   new Actions(world);
   world.textures = tx; world.renderer = r; world.mapName = mapName;
@@ -69,8 +75,15 @@ async function boot() {
   const player = new Player(world, phys, pmo); world.player = player;
   world.textures = tx; world.renderer = r; world.levelNum = maps.indexOf(info) + 1;
   world.hud = new Hud($('overlay'));
+  const gfx = new Gfx(DATA); await gfx.load();
+  const sbar = new StatusBar($('sbar'), world, gfx); world.sbar = sbar;
   world.acs = new ACSVM(world, map.acs);
-  world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
+  const carry = () => ({ health: pmo.health, armor: pmo.armor | 0, armorSave: pmo.armorSave || 0, armorIcon: pmo.armorIcon || '', inv: [...pmo.inv], weapon: player.weapons.weapon?.name || '' });
+  const goMap = (m, keep) => {
+    if (keep) sessionStorage.setItem('pv.carry', JSON.stringify(carry())); else sessionStorage.removeItem('pv.carry');
+    sessionStorage.setItem('pv.skill', skillIndex); location.search = '?map=' + encodeURIComponent(String(m).replace(/"/g, '')) + '&skill=' + skillIndex;
+  };
+  world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) goMap(next, true); else location.search = ''; };
   world.audio = new Audio(DATA, world);
   [world.language] = await Promise.all([fetch(DATA + 'language.json').then((x) => x.json()), world.audio.load()]);
   // silence when the tab is hidden; resume when visible again
@@ -98,7 +111,16 @@ async function boot() {
     if (need.length) world.spriteLoad = sprites.load(need);
   }
   const wr = new WeaponRenderer(gl, compile, sprites); r.weaponRenderer = wr;
-  player.giveStartItems();
+  // inventory carried over from the previous map (hub-less Doom rules: keep everything)
+  const carried = !title && JSON.parse(sessionStorage.getItem('pv.carry') || 'null');
+  const levelStart = carried || null;
+  if (carried) {
+    pmo.health = carried.health; pmo.armor = carried.armor; pmo.armorSave = carried.armorSave; pmo.armorIcon = carried.armorIcon;
+    for (const [k, v] of carried.inv) pmo.inv.set(k, v);
+    for (const w of player.weapons.owned()) player.onGive?.(w, 0);
+    if (carried.weapon) player.setWeapon(carried.weapon);
+  } else if (!title) player.giveStartItems();
+  sessionStorage.setItem('pv.carry', JSON.stringify(levelStart)); // dying restarts the map with what you entered it with
   world.acs.startOpen(); world.acs.startEnter(pmo);
   phys.checkPosition(pmo, px, py); pmo.floorz = phys.tmfloorz; pmo.ceilingz = phys.tmceilingz;
   if (pz === null) pmo.z = pmo.floorz;
@@ -107,7 +129,27 @@ async function boot() {
 
   // input
   const keys = new Set();
-  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyF') { player.noclip = !player.noclip; pmo.vz = 0; } });
+  const applySettings = () => {
+    world.audio.sfxVolume = settings.sfx; if (world.audio.master) world.audio.master.gain.value = settings.sfx;
+    world.audio.musicVolume = settings.music; world.audio.setMusicVolume(world.audio.musicScale);
+    world.events.explodey = settings.explodey; sbar.hudScale = settings.hudScale; sbar.dirty = true; r.scale = settings.resScale; $('hud').style.display = settings.showFps ? '' : 'none';
+  };
+  const menu = new Menu($('menu'), gfx, {
+    skills, audio: world.audio, language: world.language, title,
+    blocks: () => sbar.blocks, setBlocks: (n) => sbar.setBlocks(n),
+    onNewGame: (i) => { sessionStorage.removeItem('pv.carry'); sessionStorage.setItem('pv.skill', i); location.search = '?map=A_NEW_DAY&skill=' + i; },
+    onQuit: () => { sessionStorage.removeItem('pv.carry'); location.search = ''; },
+    onChange: applySettings,
+    onOpen: () => { keys.clear(); buttons.clear(); if (document.pointerLockElement) document.exitPointerLock(); },
+  });
+  applySettings();
+  if (title) menu.open();
+  addEventListener('keydown', (e) => {
+    keys.add(e.code);
+    if (e.code === 'KeyF' && params.has('debug')) { player.noclip = !player.noclip; pmo.vz = 0; }
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract') sbar.setBlocks(sbar.blocks - 1);
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') sbar.setBlocks(sbar.blocks + 1);
+  });
   addEventListener('keyup', (e) => keys.delete(e.code));
   // Mouse look. Pointer lock with raw input avoids Chrome's movement spikes on
   // Windows; where pointer lock is refused (embedded views), drag to look.
@@ -118,40 +160,55 @@ async function boot() {
     catch { try { await canvas.requestPointerLock(); } catch { /* not allowed here: drag-to-look */ } }
   };
   const buttons = new Set();
-  canvas.addEventListener('mousedown', (e) => { if (document.pointerLockElement === canvas) buttons.add(e.button); else { dragging = true; lockMouse(); } e.preventDefault(); });
+  canvas.addEventListener('mousedown', (e) => { if (title) return; if (document.pointerLockElement === canvas) buttons.add(e.button); else { dragging = true; lockMouse(); } e.preventDefault(); });
   addEventListener('mouseup', (e) => { dragging = false; buttons.delete(e.button); });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => { player.weapons.cycle(e.deltaY > 0 ? 1 : -1); e.preventDefault(); }, { passive: false });
   addEventListener('keydown', (e) => { const n = /^Digit(\d)$/.exec(e.code); if (n) player.slotKey(+n[1]); if (e.code === 'KeyQ') player.weapons.cycle(1); });
   addEventListener('blur', () => { dragging = false; keys.clear(); });
-  const SENS = 0.0022;
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas && !dragging) return;
+    if ((document.pointerLockElement !== canvas && !dragging) || menu.active || title) return;
+    const SENS = 0.0022 * settings.sens;
     let dx = e.movementX, dy = e.movementY;
     if (Math.abs(dx) > 300 || Math.abs(dy) > 300) return; // drop bogus spikes
     pmo.angle -= dx * SENS;
-    player.pitch = Math.max(-1.2, Math.min(1.2, (player.pitch || 0) - dy * SENS));
+    player.pitch = Math.max(-1.2, Math.min(1.2, (player.pitch || 0) - dy * SENS * (settings.invert ? -1 : 1)));
   });
   const cmd = () => ({
     forward: (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0),
     side: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-    run: keys.has('ShiftLeft') || keys.has('ShiftRight'), jump: keys.has('Space'), use: keys.has('KeyE'),
+    run: (keys.has('ShiftLeft') || keys.has('ShiftRight')) !== settings.alwaysRun, jump: keys.has('Space'), use: keys.has('KeyE'),
     fire: buttons.has(0) || keys.has('ControlLeft') || keys.has('ControlRight'), alt: buttons.has(2),
     up: keys.has('Space'), down: keys.has('KeyC'),
   });
 
-  window.pv = { level, r, tx, cam, map, world, db, sprites, phys, player };
+  window.pv = { menu, sbar, gfx, level, r, tx, cam, map, world, db, sprites, phys, player };
+  let useWasDown = false;
   let last = performance.now(), acc = 0, frames = 0, fpsT = last, fps = 0, cpu = 0, tic = 0;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (keys.has('ArrowLeft')) pmo.angle += 2 * dt;
     if (keys.has('ArrowRight')) pmo.angle -= 2 * dt;
-    acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; player.tick(cmd()); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); }
-    world.hud.update(dt);
+    const paused = menu.active && !title;
+    if (!paused) {
+      acc += dt;
+      while (acc >= 1 / 35) {
+        acc -= 1 / 35; tic++;
+        const c = title ? {} : cmd();
+        if (pmo.health <= 0 && c.use && !useWasDown) { location.reload(); return; } // Doom: use to restart after death
+        useWasDown = !!c.use;
+        player.tick(c); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); sbar.tick(c.fire);
+      }
+      world.hud.update(dt);
+    }
     player.camera(cam, acc * 35); r.frac = acc * 35;
     world.audio.update(cam);
     const c0 = performance.now();
+    r.resize(); r.barH = title ? 0 : sbar.barHeight(canvas.height);
     r.render(cam, now / 1000);
+    const W2 = innerWidth, H2 = innerHeight;
+    if (!title) sbar.draw(W2, H2);
+    menu.draw(W2, H2);
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
     frames++;
     if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }

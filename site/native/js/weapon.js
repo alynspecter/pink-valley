@@ -137,9 +137,11 @@ export class WeaponRenderer {
     gl.bindVertexArray(null);
   }
   // light: 0..1 multiplier from the player's sector, color [r,g,b]
-  draw(weapons, w, h, light, color, frac = 1) {
+  // Doom psprite placement: 320x200 units, x scaled for 4:3 (H/240), y = H/200; the
+  // weapon hangs from the centre of the view window, so a status bar lifts it like vanilla.
+  draw(weapons, w, h, barH, light, color, frac = 1) {
     const gl = this.gl, sp = this.sp; if (!sp.tex) return;
-    const scale = h / 200, cx = w / 2;
+    const scale = h / 200, xs = h / 240, cx = w / 2, cy = (h - barH) / 2;
     gl.useProgram(this.prog.p); gl.bindVertexArray(this.vao); gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, sp.tex); gl.uniform1i(this.prog.u.uTex, 0);
@@ -147,9 +149,9 @@ export class WeaponRenderer {
       if (ps.state < 0 || ps.sprite === 'TNT1') continue;
       const f = sp.frame(ps.sprite, ps.frame, 0); if (!f) continue;
       const bx = weapons.prevBobX + (weapons.bobX - weapons.prevBobX) * frac, by = weapons.prevBobY + (weapons.bobY - weapons.prevBobY) * frac;
-      const left = cx + (weapons.psx + bx - f.ox - 160) * scale, top = (weapons.psy + by - f.oy) * scale;
-      const right = left + f.w * scale, bot = top + f.h * scale;
-      const X = (x) => (x / w) * 2 - 1, Y = (y) => 1 - (y / h) * 2;
+      const left = cx + (weapons.psx + bx - f.ox - 160) * xs, top = cy + (weapons.psy + by - f.oy - 100) * scale;
+      const right = left + f.w * xs, bot = top + f.h * scale;
+      const vh = h - barH, X = (x) => (x / w) * 2 - 1, Y = (y) => 1 - (y / vh) * 2;
       let u0 = f.u0, u1 = f.u1; if (f.mirror) [u0, u1] = [u1, u0];
       const d = this.data;
       d.set([X(left), Y(top), u0, f.v0, f.layer, X(right), Y(top), u1, f.v0, f.layer, X(left), Y(bot), u0, f.v1, f.layer, X(right), Y(bot), u1, f.v1, f.layer]);

@@ -214,7 +214,7 @@ export class Renderer {
 
   // cam: {x,y,z,yaw,pitch} in Doom units/radians
   viewProj(cam) {
-    const c = this.canvas, aspect = c.width / c.height;
+    const c = this.canvas, aspect = c.width / Math.max(1, c.height - (this.barH || 0));
     const fovRatio = aspect >= 1.333 ? 1.333 : aspect;
     const fovy = 2 * Math.atan(Math.tan((90 * Math.PI) / 360) / fovRatio);
     const f = 1 / Math.tan(fovy / 2), near = 2, far = 40000;
@@ -268,7 +268,8 @@ export class Renderer {
     }
     if (L.sectorsDirty) this.updateSectors();
     if (this.scrollDirty) { this.uploadScroll(); this.scrollDirty = false; }
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    const barH = this.barH || 0, vh = this.canvas.height - barH;
+    gl.viewport(0, barH, this.canvas.width, vh);
     const cc = this.clearColor || [0, 0, 0];
     gl.clearColor(cc[0], cc[1], cc[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -330,7 +331,7 @@ export class Renderer {
     if (pl && this.weaponRenderer) {
       const sec = Math.max(0, pl.mo.sector), Lv = L.light[sec], c = L.lightColor[sec];
       const shade = 2 - (Lv + 12) / 128, cm = Math.min(31, Math.max(0, (shade - 0.75) * 31));
-      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, 1 - cm / 32,  [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255], this.frac ?? 1);
+      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, barH, 1 - cm / 32,  [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255], this.frac ?? 1);
     }
   }
 }

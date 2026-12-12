@@ -201,7 +201,7 @@ export class ACSVM {
         case 'PLAYERNUMBER': push(r.activator?.player ? 0 : -1); break;
         case 'PLAYERHEALTH': push(r.activator?.health ?? 0); break;
         case 'GAMETYPE': push(0); break;
-        case 'GAMESKILL': push(W.skill - 1); break;
+        case 'GAMESKILL': push(W.skillIndex ?? W.skill - 1); break;
         case 'TIMER': push(W.tic); break;
         case 'LINESIDE': push(r.side); break;
         case 'CLEARLINESPECIAL': if (r.line >= 0) W.level.m.lineI[r.line * 12 + 5] = 0; break;

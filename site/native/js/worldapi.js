@@ -76,11 +76,13 @@ W.giveInv = function (a, cls, n = 1) {
   if (!a) return; cls = cls.toLowerCase(); const info = this.db.get(cls);
   if (cls === 'health') { a.health += n; return; }
   if (info && info.isA('health')) {
-    const amt = this.db.num(info, 'inventory.amount', 1) * n;
+    const amt = this.db.num(info, 'inventory.amount', 1) * n * (a.player && this.skillInfo?.healthfactor || 1);
     const max = info.props['inventory.maxamount'] ? this.db.num(info, 'inventory.maxamount', 0) : this.db.num(a.info, 'health', 100);
     if (a.health < max) a.health = Math.min(max, a.health + amt);
     return;
   }
+  if (info && (info.isA('basicarmorpickup') || info.isA('basicarmorbonus'))) { this.giveArmor(a, info); return; }
+  if (info && a.player && info.isA('ammo') && this.skillInfo?.ammofactor && n > 0) n = Math.floor(n * this.skillInfo.ammofactor);
   const max = info ? this.db.num(info, 'inventory.maxamount', info.isA('weapon') ? 1 : info.isA('powerupgiver') ? 25 : 1) : 0x7fffffff;
   const cur = a.inv.get(cls) || 0;
   a.inv.set(cls, Math.min(max || 0x7fffffff, cur + n) || cur + n);
@@ -265,7 +267,7 @@ W.radiusAttack = function (spot, source, dmg, dist, flags = 1, fulldist = 0) {
 
 // ---- RandomSpawner (first tick: weighted DropItem pick, copy velocity) ----
 W.runRandomSpawner = function (a) {
-  const list = a.info.props['dropitem#all'] || (a.info.props.dropitem ? [a.info.props.dropitem] : []);
+  const list = (a.info.props['dropitem#all'] || (a.info.props.dropitem ? [a.info.props.dropitem] : [])).map((d) => d.join(' ').replace(/"/g, ' ').trim().split(/[\s,]+/));
   let n = 0; for (const d of list) if (d[0].toLowerCase() !== 'none') n += Math.max(1, +(d[2] ?? 1) || 1);
   a.destroy();
   if (!n) return;
@@ -291,12 +293,55 @@ W.touchItems = function (p) {
       const max = info.props['inventory.maxamount'] ? this.db.num(info, 'inventory.maxamount', 0) : this.db.num(p.info, 'health', 100);
       if (p.health >= max && !info.flags['inventory.alwayspickup']) continue;
     }
+    if (!this.canPickup(p, info)) continue;
+    const isNewWeapon = info.isA('weapon') && !p.inv.has(info.name);
     const amount = info.isA('health') ? 1 : this.db.num(info, 'inventory.amount', 1);
     this.giveInv(p, info.name, amount);
     const snd = info.props['inventory.pickupsound']?.[0] || 'misc/i_pkup'; this.audio?.sound(snd, p, 1, 3);
     const msg = info.props['inventory.pickupmessage']?.[0]; if (msg) this.hud?.pickup?.(this.localize(msg));
     if (t.special) { this.specials.exec(t.special, t.args, p, -1, 0, this.acs); t.special = 0; }
-    this.hud?.flashPickup?.();
+    this.hud?.flashPickup?.(); if (isNewWeapon) this.sbar?.onGrin();
     t.destroy();
   }
 };
+
+// ---- armor (BasicArmorPickup / BasicArmorBonus -> BasicArmor) ----
+W.giveArmor = function (a, info) {
+  const amt = this.db.num(info, 'armor.saveamount', 0) * (a.player && this.skillInfo?.armorfactor || 1);
+  const pct = this.db.num(info, 'armor.savepercent', 33.335) / 100;
+  const icon = info.props['inventory.icon']?.[0] || '';
+  if (info.isA('basicarmorpickup')) {
+    if ((a.armor | 0) >= amt) return false;
+    a.armor = amt; a.armorSave = pct; a.armorIcon = icon; a.armorMaxAbsorb = this.db.num(info, 'armor.maxabsorb', 0);
+  } else {
+    const max = this.db.num(info, 'armor.maxsaveamount', 200);
+    if ((a.armor | 0) >= max) return false;
+    if (!a.armor) { a.armorSave = pct; a.armorIcon = icon; }
+    a.armor = Math.min(max, (a.armor | 0) + amt);
+  }
+  return true;
+};
+W.canPickup = function (p, info) {
+  if (info.isA('basicarmorpickup')) return (p.armor | 0) < this.db.num(info, 'armor.saveamount', 0) * (this.skillInfo?.armorfactor || 1);
+  if (info.isA('basicarmorbonus')) return (p.armor | 0) < this.db.num(info, 'armor.maxsaveamount', 200) || !!info.flags['inventory.alwayspickup'];
+  if (info.isA('ammo')) { const max = this.db.num(info, 'inventory.maxamount', 0); return !max || (p.inv.get(info.name) || 0) < max; }
+  return true;
+};
+{
+  const dmg = W.damage;
+  W.damage = function (t, source, amount, type = 'None', force) {
+    if (t.player && t.alive && !force) {
+      if (this.skillInfo?.damagefactor) amount *= this.skillInfo.damagefactor;
+      if (t.armor > 0 && String(type).toLowerCase() !== 'drowning') {
+        let saved = Math.floor(amount * (t.armorSave || 0));
+        if (t.armorMaxAbsorb > 0) saved = Math.min(saved, t.armorMaxAbsorb);
+        if (t.armor <= saved) { saved = t.armor; t.armorSave = 0; }
+        t.armor -= saved; amount -= saved;
+        if (!t.armor) t.armorIcon = '';
+      }
+    }
+    const before = t.health;
+    dmg.call(this, t, source, amount, type, force);
+    if (t.player && t.health < before) this.sbar?.onPain(before - t.health, source);
+  };
+}
