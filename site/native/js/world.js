@@ -31,6 +31,11 @@ export class Actor {
   // GZDoom SetState: enter state, run its action, chain through 0-tic states.
   setState(id, noAction = false) {
     const db = this.world.db;
+    if (this._depth > 8) return true; // action recursion guard
+    this._depth = (this._depth || 0) + 1;
+    try { return this._setState(id, noAction, db); } finally { this._depth--; }
+  }
+  _setState(id, noAction, db) {
     for (let guard = 0; guard < 1000; guard++) {
       if (id < 0) { this.destroy(); return false; }
       let st = db.states[id];
@@ -71,7 +76,11 @@ export class World {
     if (!info) return null;
     const a = new Actor(this, info, x, y, z);
     a.angle = angle;
+    a.reactionTime = this.db.num(info, 'reactiontime', 8); a.moveCount = 0; a.threshold = 0;
+    a.mass = this.db.num(info, 'mass', 100);
+    if (a.flags.countkill) a.countedKill = true;
     this.actors.push(a);
+    if (this.physics) this.physics.settle(a);
     const sp = info.label('spawn');
     a.setState(sp >= 0 ? sp : -1);
     return a;
@@ -121,7 +130,17 @@ export class World {
   tickAll() {
     this.tic++;
     const list = this.actors;
-    for (let i = 0; i < list.length; i++) { const a = list[i]; if (a.alive) { if (a.think) a.think(); a.tick(); } }
+    const P = this.physics;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]; if (!a.alive) continue;
+      if (P && !a.player && (a.vx || a.vy || a.vz || (a.z > a.floorz && !a.flags.nogravity))) {
+        if (a.vx || a.vy) P.xyMovement(a);
+        if (a.alive && a.flags.missile && !a.vx && !a.vy && !a.vz) {} else if (a.alive) P.zMovement(a);
+        if (!a.alive) continue;
+      }
+      if (a.flags.dormant && a.flags.ismonster) continue;
+      a.tick();
+    }
     if (this.tic % 35 === 0) this.actors = list.filter((a) => a.alive);
   }
 

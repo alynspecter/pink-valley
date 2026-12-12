@@ -237,6 +237,79 @@ export class Physics {
   }
 }
 
+Physics.prototype.traceLines = function (x1, y1, x2, y2) {
+  const hits = []; const stamp = ++this.validcount;
+  const cx0 = Math.floor((Math.min(x1, x2) - this.bx) / BM), cx1 = Math.floor((Math.max(x1, x2) - this.bx) / BM);
+  const cy0 = Math.floor((Math.min(y1, y2) - this.by) / BM), cy1 = Math.floor((Math.max(y1, y2) - this.by) / BM);
+  // walk only the cells the segment passes through (DDA over the cell box rows)
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+    if (cx < 0 || cy < 0 || cx >= this.bw || cy >= this.bh) continue;
+    if (cx1 - cx0 > 1 && cy1 - cy0 > 1) { // skip cells far from the segment
+      const mx = this.bx + (cx + 0.5) * BM, my = this.by + (cy + 0.5) * BM;
+      const dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy) || 1;
+      if (Math.abs((mx - x1) * dy - (my - y1) * dx) / l > BM * 0.75) continue;
+    }
+    for (const l of this.cells[cy * this.bw + cx]) {
+      if (this.lineStamp[l] === stamp) continue; this.lineStamp[l] = stamp;
+      const [lx1, ly1, lx2, ly2] = this.lineXY(l);
+      const t = segIntersect(x1, y1, x2, y2, lx1, ly1, lx2, ly2);
+      if (t !== null) hits.push([t, l]);
+    }
+  }
+  return hits.sort((p, q) => p[0] - q[0]);
+};
+
+// P_CheckSight: eye of a to the body of b, through line openings.
+Physics.prototype.checkSight = function (a, b) {
+  const L = this.L, m = this.m;
+  const z0 = a.z + a.height * 0.75, x1 = a.x, y1 = a.y, x2 = b.x, y2 = b.y;
+  let top = b.z + b.height - z0, bot = b.z - z0; // slopes * dist
+  const D = Math.hypot(x2 - x1, y2 - y1) || 1;
+  let topS = top / D, botS = bot / D;
+  for (const [t, l] of this.traceLines(x1, y1, x2, y2)) {
+    const back = L.lineBack(l);
+    if (back < 0 || (m.lineI[l * 12 + 4] & LF.blocksight)) return false;
+    const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t, front = L.lineFront(l);
+    const fz = Math.max(L.floorZ(front, px, py), L.floorZ(back, px, py));
+    const cz = Math.min(L.ceilZ(front, px, py), L.ceilZ(back, px, py));
+    if (cz <= fz) return false;
+    const d = t * D || 1e-3;
+    const fs = (fz - z0) / d, cs = (cz - z0) / d;
+    if (fs > botS) botS = fs; if (cs < topS) topS = cs;
+    if (topS <= botS) return false;
+  }
+  return true;
+};
+
+// Hitscan: first wall or shootable thing along the ray. Returns {x,y,z,thing?}.
+Physics.prototype.lineAttack = function (a, ang, range, z0, pitch) {
+  const L = this.L, m = this.m;
+  const dx = Math.cos(ang), dy = Math.sin(ang), slope = -Math.tan(pitch || 0);
+  const x2 = a.x + dx * range, y2 = a.y + dy * range;
+  let best = { t: 1, x: x2, y: y2, z: z0 + slope * range };
+  for (const [t, l] of this.traceLines(a.x, a.y, x2, y2)) {
+    const d = t * range, px = a.x + dx * d, py = a.y + dy * d, pz = z0 + slope * d;
+    const back = L.lineBack(l), front = L.lineFront(l);
+    let stop = back < 0 || !!(m.lineI[l * 12 + 4] & LF.blockhitscan);
+    if (!stop) {
+      const fz = Math.max(L.floorZ(front, px, py), L.floorZ(back, px, py)), cz = Math.min(L.ceilZ(front, px, py), L.ceilZ(back, px, py));
+      stop = pz < fz || pz > cz;
+    }
+    if (stop) { best = { t, x: px - dx * 4, y: py - dy * 4, z: pz }; break; }
+  }
+  // things (ray vs circle) closer than the wall
+  for (const t of this.W.actors) {
+    if (!t.alive || t === a || !t.flags.shootable) continue;
+    const ox = t.x - a.x, oy = t.y - a.y, along = ox * dx + oy * dy;
+    if (along <= 0 || along / range >= best.t) continue;
+    const perp = Math.abs(ox * dy - oy * dx); if (perp > t.radius) continue;
+    const d = along - Math.sqrt(Math.max(0, t.radius * t.radius - perp * perp)), hz = z0 + slope * d;
+    if (hz < t.z || hz > t.z + t.height) continue;
+    best = { t: d / range, x: a.x + dx * d, y: a.y + dy * d, z: hz, thing: t };
+  }
+  return best;
+};
+
 function side(x, y, x1, y1, x2, y2) { return (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1) > 0 ? 0 : 1; }
 function boxOnLine(x0, y0, x1, y1, lx1, ly1, lx2, ly2) {
   const dx = lx2 - lx1, dy = ly2 - ly1;

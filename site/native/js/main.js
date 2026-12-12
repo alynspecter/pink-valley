@@ -11,6 +11,7 @@ import './worldapi.js';
 import { Specials } from './specials.js';
 import { ACSVM } from './acs.js';
 import { Hud } from './hud.js';
+import { Actions } from './actions.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -36,6 +37,10 @@ async function boot() {
   const t3 = performance.now();
   r.setLevel(level, tx);
   const world = new World(db, level, sprites);
+  const phys = new Physics(level, world); world.physics = phys;
+  new Actions(world);
+  world.textures = tx; world.renderer = r; world.mapName = mapName;
+  world.specials = new Specials(world);
   const spawnInfo = world.spawnMapThings(map);
   await sprites.load(world.spritePrefixes());
   r.world = world; r.sprites = sprites;
@@ -51,8 +56,6 @@ async function boot() {
   console.log(`map ${mapName}: load ${(t1 - t0) | 0}ms, textures ${(t2 - t1) | 0}ms, mesh ${(t3 - t2) | 0}ms; ${level.nverts} verts, ${level.drawLists.length} draw lists, ${tx.buckets.length} buckets`);
 
   // player at player 1 start
-  const phys = new Physics(level, world); world.physics = phys;
-  for (const a of world.actors) if (a.flags.solid) phys.linkThing(a);
   let px = 0, py = 0, pang = 0;
   for (let i = 0; i < map.things; i++) if (map.thI[i * 9] === 1) { px = map.thF[i * 9]; py = map.thF[i * 9 + 1]; pang = map.thF[i * 9 + 3]; break; }
   let fly = params.has('fly'), pz = null;
@@ -63,7 +66,6 @@ async function boot() {
   const player = new Player(world, phys, pmo); world.player = player;
   world.textures = tx; world.renderer = r; world.levelNum = maps.indexOf(info) + 1;
   world.hud = new Hud($('overlay'));
-  world.specials = new Specials(world);
   world.acs = new ACSVM(world, map.acs);
   world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
   world.acs.startOpen(); world.acs.startEnter(pmo);

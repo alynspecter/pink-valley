@@ -203,3 +203,52 @@ W.carry = function (s, dx, dy) { for (const a of this.actors) if (a.alive && a.s
 W.exitLevel = function (secret, pos) { this.onExit?.(secret, pos); };
 
 export { Specials };
+
+// ---- combat ----
+W.explodeMissile = function (m, line, thing) {
+  if (!m.alive || !m.flags.missile) return;
+  m.vx = m.vy = m.vz = 0; m.flags.missile = false;
+  if (thing && thing.flags.shootable) {
+    const dmgProp = m.info.props.damage;
+    let dmg = 0;
+    if (dmgProp) { const v = parseFloat(dmgProp[0]); if (!isNaN(v)) dmg = v * (1 + Math.floor(Math.random() * 8)); else dmg = this.actions.evalArg(m, dmgProp[0]) | 0; }
+    const type = m.info.props.damagetype?.[0] || 'None';
+    if (dmg) this.damage(thing, m.target || m, dmg, type);
+  }
+  const id = m.info.label('death');
+  const snd = m.info.props.deathsound?.[0]; if (snd) this.audio?.sound(snd, m);
+  if (id >= 0) m.setState(id); else m.destroy();
+};
+W.radiusAttack = function (spot, source, dmg, dist, flags = 1, fulldist = 0) {
+  for (const t of this.actors) {
+    if (!t.alive || !t.flags.shootable || (t === source && !(flags & 1))) continue;
+    const d = Math.max(0, Math.hypot(t.x - spot.x, t.y - spot.y) - t.radius);
+    if (d >= dist) continue;
+    const zd = t.z > spot.z ? t.z - spot.z : spot.z > t.z + t.height ? spot.z - t.z - t.height : 0;
+    const dd = Math.max(d, zd);
+    if (dd >= dist) continue;
+    if (this.physics && !this.physics.checkSight(spot.height ? spot : { ...spot, height: 0 }, t)) continue;
+    const k = dd <= fulldist ? 1 : 1 - (dd - fulldist) / Math.max(1, dist - fulldist);
+    const n = Math.floor(dmg * k); if (n <= 0) continue;
+    this.damage(t, source, n, spot.info?.props.damagetype?.[0] || 'None');
+    if (!(flags & 128) && t.mass < 10000) { const an = Math.atan2(t.y - spot.y, t.x - spot.x), th = n * 2.5 / Math.max(50, t.mass); t.vx += Math.cos(an) * th; t.vy += Math.sin(an) * th; }
+  }
+};
+{
+  const baseDamage = W.damage;
+  W.damage = function (t, source, amount, type = 'None', force) {
+    if (!t.alive || t.health <= 0) return;
+    const factor = t.info.props.damagefactor;
+    if (factor && factor.length >= 2 && String(factor[0]).toLowerCase() === String(type).toLowerCase()) amount *= parseFloat(factor[1]);
+    else if (factor && factor.length === 1) amount *= parseFloat(factor[0]);
+    baseDamage.call(this, t, source, Math.floor(amount), type, force);
+    if (!t.alive || t.health <= 0) { if (t.health <= 0 && t.countedKill) this.kills = (this.kills || 0) + 1; return; }
+    if (t.flags.ismonster && source && source !== t && !t.flags.friendly) { if (!t.target || t.threshold <= 0) { t.target = source.flags?.missile ? source.target : source; t.threshold = 100; } t.flags.ambush = false; }
+    const pc = this.db.num(t.info, 'painchance', 0);
+    if (!t.flags.nopain && Math.floor(Math.random() * 256) < pc) {
+      const id = t.info.label('pain.' + String(type).toLowerCase()) >= 0 ? t.info.label('pain.' + String(type).toLowerCase()) : t.info.label('pain');
+      if (id >= 0) { t.flags.justhit = true; t.setState(id); }
+    }
+    if (t.flags.ismonster) { const see = t.info.label('see'); if (t.state >= 0 && see >= 0 && t.target && this.db.states[t.state].owner && t.info.label('spawn') <= t.state && t.state < see) t.setState(see); }
+  };
+}
