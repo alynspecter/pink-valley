@@ -15,6 +15,13 @@ on:
         description: keep function names in the wasm (for profiling; bigger file)
         type: boolean
         default: false
+      threads:
+        description: multithreaded build (WebAssembly threads; needs a cross-origin isolated page)
+        type: boolean
+        default: false
+      memory_mb:
+        description: fixed heap size in MB for the threaded build
+        default: '768'
 
 env:
   ZDOOMWEB_REPO: https://github.com/nbarkhina/ZDoomWeb.git
@@ -36,7 +43,12 @@ jobs:
           git checkout FETCH_HEAD
 
       - name: Patch
-        run: python3 tools/engine/patch_engine.py zdw
+        run: |
+          if [ "${{ inputs.threads }}" = "true" ]; then
+            python3 tools/engine/patch_engine.py zdw --threads --memory-mb=${{ inputs.memory_mb }}
+          else
+            python3 tools/engine/patch_engine.py zdw
+          fi
 
       - name: Cache emsdk
         uses: actions/cache@v4
@@ -63,11 +75,11 @@ jobs:
           if ! make -j"$(nproc)" LINK_OPT="${{ inputs.link_opt }}" > build.log 2>&1; then
             tail -n 80 build.log
             echo "::warning::link with ${{ inputs.link_opt }} failed; retrying the link with -O1"
-            rm -f gzdoom.js gzdoom.wasm gzdoom.data
+            rm -f gzdoom.js gzdoom.wasm gzdoom.data gzdoom.worker.js
             make -j"$(nproc)" LINK_OPT=-O1 2>&1 | tail -n 80
           fi
           tail -n 5 build.log || true
-          ls -la gzdoom.js gzdoom.wasm gzdoom.data
+          ls -la gzdoom.js gzdoom.wasm gzdoom.data gzdoom.worker.js 2>/dev/null || ls -la gzdoom.js gzdoom.wasm gzdoom.data
           grep -c "function invoke_" gzdoom.js || echo "0 invoke_ trampolines"
 
       - uses: actions/upload-artifact@v4
@@ -77,4 +89,5 @@ jobs:
             zdw/gzdoom.js
             zdw/gzdoom.wasm
             zdw/gzdoom.data
+            zdw/gzdoom.worker.js
           if-no-files-found: error

@@ -219,3 +219,35 @@ patch(GLES + 'gles_renderstate.h',
       '\tbool mAttribValid = false, mBiasValid = false;\n'
       '\tfloat mLastVertexColor[4] = {}, mLastVertexNormal[4] = {};\n'
       '\tfloat mLastBiasFactor = 0, mLastBiasUnits = 0;\n')
+
+
+# --- 4. Optional: multithreaded build (--threads) ------------------------------
+# Desktop GZDoom processes walls, flats and sprites on a worker thread while the
+# main thread walks the BSP (gl_multithread). The web build had that switched
+# off because it had no threads. With WebAssembly threads (needs a cross-origin
+# isolated page, see site/coi-sw.js) we turn it back on.
+# The heap is fixed-size: growable shared memory would make every JS access to
+# the heap (all the WebGL calls) go through slow bounds-refresh wrappers.
+if '--threads' in sys.argv:
+    mb = 768
+    for a in sys.argv:
+        if a.startswith('--memory-mb='):
+            mb = int(a.split('=', 1)[1])
+    s = mk.read_text()
+    s = s.replace('COMMON := $(OPT) -g0 -w', 'COMMON := $(OPT) -g0 -w -pthread', 1)
+    s = s.replace('\t-sALLOW_MEMORY_GROWTH=1 \\\n',
+                  '\t-sALLOW_MEMORY_GROWTH=0 \\\n\t-pthread \\\n\t-sPTHREAD_POOL_SIZE=2 \\\n'
+                  '\t-sDEFAULT_PTHREAD_STACK_SIZE=4194304 \\\n', 1)
+    s = re.sub(r'-sINITIAL_MEMORY=\d+', f'-sINITIAL_MEMORY={mb * 1024 * 1024}', s, count=1)
+    s = s.replace('cp $(OUT) gzdoom.wasm gzdoom.data $(DISTDIR)/', 'cp $(OUT) gzdoom.wasm gzdoom.data gzdoom.worker.js $(DISTDIR)/', 1)
+    for must in ('-g0 -w -pthread', '-sPTHREAD_POOL_SIZE=2', '-sALLOW_MEMORY_GROWTH=0', f'-sINITIAL_MEMORY={mb * 1024 * 1024}'):
+        if must not in s:
+            sys.exit(f'threads patch failed: {must!r}')
+    mk.write_text(s)
+    print(f'Makefile: threads on, fixed heap {mb} MB')
+    patch('src/rendering/hwrenderer/scene/hw_bsp.cpp',
+          '#ifdef __EMSCRIPTEN__\n// The single-threaded web build has no pthreads',
+          '#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)\n// The single-threaded web build has no pthreads')
+    patch('src/rendering/hwrenderer/scene/hw_bsp.cpp',
+          '#ifdef __EMSCRIPTEN__\nctpl::thread_pool renderPool(0);',
+          '#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)\nctpl::thread_pool renderPool(0);')
