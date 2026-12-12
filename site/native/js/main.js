@@ -1,7 +1,10 @@
 import { loadMap } from './mapdata.js';
 import { Textures } from './textures.js';
 import { Level } from './level.js';
-import { Renderer } from './renderer.js';
+import { Renderer, compile } from './renderer.js';
+import { ClassDB } from './classes.js';
+import { World } from './world.js';
+import { Sprites } from './sprites.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -16,7 +19,9 @@ async function boot() {
   const info = maps.find((m) => m.lump.toUpperCase() === mapName) || {};
   const tx = new Textures(gl);
   const t0 = performance.now();
-  const [map] = await Promise.all([loadMap(`${DATA}maps/${mapName}.pvm`), tx.load(DATA)]);
+  const sprites = new Sprites(gl, compile);
+  const [map, actorsJson] = await Promise.all([loadMap(`${DATA}maps/${mapName}.pvm`), fetch(DATA + 'actors.json').then((x) => x.json()), tx.load(DATA), sprites.loadIndex(DATA)]);
+  const db = new ClassDB(actorsJson);
   const t1 = performance.now();
   const level = new Level(map, tx);
   await tx.build();
@@ -24,6 +29,12 @@ async function boot() {
   level.buildMesh();
   const t3 = performance.now();
   r.setLevel(level, tx);
+  const world = new World(db, level, sprites);
+  const spawnInfo = world.spawnMapThings(map);
+  await sprites.load(world.spritePrefixes());
+  r.world = world; r.sprites = sprites;
+  const t4 = performance.now();
+  console.log('things', JSON.stringify(spawnInfo), `sprites ${(t4 - t3) | 0}ms, ${sprites.pages.length} atlas pages`);
   const skyName = String(params.get('sky') || (info.sky1 || 'SKY1').split(/\s+/)[0]).toUpperCase();
   const sky = await tx.bitmapFor(skyName) || await tx.bitmapFor('SKY1');
   if (sky) r.setSky(sky);
@@ -50,7 +61,7 @@ async function boot() {
     cam.yaw -= e.movementX * 0.0025; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - e.movementY * 0.0025));
   });
 
-  window.pv = { level, r, tx, cam, map };
+  window.pv = { level, r, tx, cam, map, world, db, sprites };
   let last = performance.now(), acc = 0, frames = 0, fpsT = last, fps = 0, cpu = 0, tic = 0;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -64,13 +75,13 @@ async function boot() {
     if (keys.has('ArrowRight')) cam.yaw -= 2 * dt;
     if (cam.fly) { if (keys.has('Space')) cam.z += sp; if (keys.has('KeyC')) cam.z -= sp; }
     else { const s = level.sectorAt(cam.x, cam.y); if (s >= 0) cam.z = level.floorZ(s, cam.x, cam.y) + 41; }
-    acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; tx.tick(); }
+    acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; tx.tick(); world.tickAll(); }
     const c0 = performance.now();
     r.render(cam, now / 1000);
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
     frames++;
     if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
-    $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${cam.fly ? ' fly' : ''}`;
+    $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws} sprites ${r.stats.sprites || 0}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${cam.fly ? ' fly' : ''}`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

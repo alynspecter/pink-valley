@@ -87,8 +87,15 @@ const modTexLump = new Map();
     modTexLump.set(m[1].toUpperCase(), { name: m[1].toUpperCase(), w: +m[2], h: +m[3], scaleX: 1, scaleY: 1, patches });
   }
 }
+// HIRES/ also replaces individual patches, drawn at the original patch size
+const withHires = (name, b) => {
+  const hb = modImage('HIRES', name);
+  if (hb < 0) return b >= 0 ? [b] : null;
+  return b >= 0 ? [hb, blobs[b].w, blobs[b].h] : [hb];
+};
 const composite = (t, patchFn) => {
-  const parts = []; for (const p of t.patches) { const b = patchFn(p.name); if (b >= 0) parts.push([b, p.x, p.y]); }
+  const parts = [];
+  for (const p of t.patches) { const r = withHires(p.name, patchFn(p.name)); if (r) parts.push(r.length === 3 ? [r[0], p.x, p.y, r[1], r[2]] : [r[0], p.x, p.y]); }
   return { w: t.w / t.scaleX, h: t.h / t.scaleY, pw: t.w, ph: t.h, parts };
 };
 const direct = (b) => b < 0 ? null : { w: blobs[b].w, h: blobs[b].h, pw: blobs[b].w, ph: blobs[b].h, parts: [[b, 0, 0]] };
@@ -212,3 +219,55 @@ log('textures', Object.keys(tex).length, 'walls,', Object.keys(flat).length, 'fl
   fs.writeFileSync(path.join(OUT, 'maps.json'), JSON.stringify(list, null, 1));
 }
 log('done');
+
+// ---- actors (DECORATE / ZScript) and sprites ---------------------------------------------------
+{
+  const { parseDecorate, parseZScript, parseEdNums } = await import('./actors.mjs');
+  const gz = readZip(fs.readFileSync(path.join(SRC, 'gzdoom.pk3')));
+  const classes = {}; const ednums = {};
+  const gzFiles = [...gz.keys()].filter((p) => /^zscript\/actors\/(actor\.zs|shared\/|inventory\/|player\/|doom\/(?!id24|dehacked))/i.test(p) && p.endsWith('.zs'));
+  for (const p of gzFiles) parseZScript(gz.get(p).get().toString('latin1'), classes, 'gzdoom');
+  for (const p of ['mapinfo/doomitems.txt', 'mapinfo/common.txt']) if (gz.get(p)) parseEdNums(gz.get(p).get().toString('latin1'), ednums);
+  const modBase = Object.keys(classes).length;
+  for (const n of ['DECORATE', 'DECORATE ', 'decorate.txt']) if (mod.get(n)) parseDecorate(mod.get(n).get().toString('latin1'), classes);
+  parseZScript(modLump('ZSCRIPT').toString('latin1'), classes, 'mod');
+  parseEdNums(modLump('ZMAPINFO').toString('latin1'), ednums);
+  for (const [k, c] of Object.entries(classes)) if (c.ednum > 0) ednums[c.ednum] = k;
+  // sprites: every sprite prefix used by any state, packed in ~2 MB chunks
+  const prefixes = new Set();
+  for (const c of Object.values(classes)) for (const f of c.frames) if (f.sprite && /^[A-Z0-9_\[\]\\]{4}$/.test(f.sprite) && f.sprite !== 'TNT1' && f.sprite !== '####') prefixes.add(f.sprite);
+  const sprLumps = new Map(); // prefix -> [[name, source]]
+  const addSpr = (name, src) => { const p = name.slice(0, 4); if (!prefixes.has(p)) return; if (!sprLumps.has(p)) sprLumps.set(p, new Map()); if (!sprLumps.get(p).has(name)) sprLumps.get(p).set(name, src); };
+  for (const n of modNS.SPRITES?.keys() || []) addSpr(n, ['mod', n]);
+  for (const n of iwadNS.S.keys()) addSpr(n, ['iwad', n]);
+  fs.mkdirSync(path.join(OUT, 'sprites'), { recursive: true });
+  for (const f of fs.readdirSync(path.join(OUT, 'sprites'))) fs.unlinkSync(path.join(OUT, 'sprites', f));
+  const sprIndex = {}; let chunk = [], chunkBytes = 0, chunkNo = 0, total = 0;
+  const flush = () => {
+    if (!chunk.length) return;
+    const file = `s${chunkNo}.bin`; let off = 0; const bufs = [];
+    for (const [prefix, lumps] of chunk) {
+      sprIndex[prefix] = { file, lumps: {} };
+      for (const [name, bytes, info] of lumps) { sprIndex[prefix].lumps[name] = [off, bytes.length, info.w, info.h, info.ox, info.oy]; bufs.push(bytes); off += bytes.length; }
+    }
+    fs.writeFileSync(path.join(OUT, 'sprites', file), Buffer.concat(bufs)); total += off;
+    chunk = []; chunkBytes = 0; chunkNo++;
+  };
+  for (const [prefix, lumps] of [...sprLumps].sort()) {
+    const list = [];
+    for (const [name, [where, n]] of lumps) {
+      let bytes, info;
+      if (where === 'mod') { bytes = modNS.SPRITES.get(n).get(); info = imageInfo(bytes); if (!info) { const pic = decodeDoomPic(bytes, PAL); if (!pic) continue; bytes = encodePNG(pic.w, pic.h, pic.rgba, pic.ox, pic.oy); info = pic; } }
+      else { const pic = decodeDoomPic(iwadNS.S.get(n).data, PAL); if (!pic) continue; bytes = encodePNG(pic.w, pic.h, pic.rgba, pic.ox, pic.oy); info = pic; }
+      list.push([name, bytes, info]); chunkBytes += bytes.length;
+    }
+    chunk.push([prefix, list]);
+    if (chunkBytes > 2e6) flush();
+  }
+  flush();
+  // strip GZDoom function bodies we never run, keep mod ones for porting
+  for (const c of Object.values(classes)) if (c.src === 'gzdoom') delete c.funcs;
+  fs.writeFileSync(path.join(OUT, 'actors.json'), JSON.stringify({ classes, ednums }));
+  fs.writeFileSync(path.join(OUT, 'sprites.json'), JSON.stringify(sprIndex));
+  log('actors', Object.keys(classes).length, `(${modBase} from gzdoom.pk3),`, Object.keys(ednums).length, 'ednums;', sprLumps.size, 'sprite prefixes,', chunkNo, 'chunks,', (total / 1e6).toFixed(1) + 'MB');
+}

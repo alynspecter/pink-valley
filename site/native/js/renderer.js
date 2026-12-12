@@ -109,7 +109,7 @@ void main() {
   frag = vec4(texture(uSky, vec2(u, v)).rgb, 1.0);
 }`;
 
-function compile(gl, vs, fs) {
+export function compile(gl, vs, fs) {
   const p = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -129,7 +129,7 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl; this.canvas = canvas;
     gl.getExtension('EXT_color_buffer_float');
-    this.world = compile(gl, WORLD_VS, WORLD_FS);
+    this.worldProg = compile(gl, WORLD_VS, WORLD_FS);
     this.sky = compile(gl, SKY_VS, SKY_FS);
     this.stats = { draws: 0 };
   }
@@ -241,6 +241,23 @@ export class Renderer {
     return M;
   }
 
+  drawSprites(cam, VP) {
+    const gl = this.gl, sp = this.sprites, p = sp.prog;
+    const n = this.world.emitSprites(cam, sp.vdata, sp.u32);
+    this.stats.sprites = n;
+    if (!n) return;
+    gl.bindVertexArray(sp.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, sp.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sp.vdata, 0, n * 32);
+    gl.useProgram(p.p);
+    gl.uniformMatrix4fv(p.u.uVP, false, VP); gl.uniform3f(p.u.uCam, cam.x, cam.y, cam.z);
+    gl.uniform1f(p.u.uGlobVis, 40); gl.uniform1f(p.u.uLevelFog, this.level.levelFogDensity); gl.uniform1f(p.u.uAlphaTest, 0.5);
+    gl.uniform1i(p.u.uTex, 0); gl.uniform1i(p.u.uSectors, 2);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, sp.tex);
+    gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, 0);
+    this.stats.draws++;
+  }
+
   render(cam, time) {
     const gl = this.gl, L = this.level;
     this.resize();
@@ -260,7 +277,7 @@ export class Renderer {
     this.stats.draws = 0;
     gl.bindVertexArray(this.vao);
 
-    const w = this.world;
+    const w = this.worldProg;
     gl.useProgram(w.p);
     gl.uniformMatrix4fv(w.u.uVP, false, VP);
     gl.uniform3f(w.u.uCam, cam.x, cam.y, cam.z);
@@ -294,6 +311,9 @@ export class Renderer {
       for (const d of L.drawLists) if (d.pass === PASS.SKY && d.count) { gl.drawElements(gl.TRIANGLES, d.count, gl.UNSIGNED_INT, d.offset * 4); this.stats.draws++; }
       gl.useProgram(w.p);
     }
+
+    if (this.world && this.sprites?.tex) this.drawSprites(cam, VP);
+    gl.useProgram(w.p); gl.bindVertexArray(this.vao);
 
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     gl.uniform1f(w.u.uAlphaTest, 0.01);

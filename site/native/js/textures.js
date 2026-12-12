@@ -109,12 +109,12 @@ export class Textures {
 
   async render(t) {
     const d = t.def;
-    if (d.parts.length === 1 && d.parts[0][1] === 0 && d.parts[0][2] === 0) {
+    if (d.parts.length === 1 && d.parts[0][1] === 0 && d.parts[0][2] === 0 && !d.parts[0][3]) {
       const bm = await this.blobBitmap(d.parts[0][0]);
       if (bm.width === d.pw && bm.height === d.ph) return createImageBitmap(bm, { resizeWidth: t.bw, resizeHeight: t.bh, resizeQuality: 'high', premultiplyAlpha: 'none' });
     }
     const c = new OffscreenCanvas(d.pw, d.ph), cx = c.getContext('2d');
-    for (const [bi, x, y] of d.parts) cx.drawImage(await this.blobBitmap(bi), x, y);
+    for (const [bi, x, y, w, h] of d.parts) { const bm = await this.blobBitmap(bi); if (w) cx.drawImage(bm, x, y, w, h); else cx.drawImage(bm, x, y); }
     return createImageBitmap(c, { resizeWidth: t.bw, resizeHeight: t.bh, resizeQuality: 'high', premultiplyAlpha: 'none' });
   }
 
@@ -137,6 +137,6 @@ Textures.prototype.bitmapFor = async function (name) {
   const def = this.defs.tex[name] || this.defs.flat[name];
   if (!def) return null;
   const c = new OffscreenCanvas(def.pw, def.ph), cx = c.getContext('2d');
-  for (const [bi, x, y] of def.parts) cx.drawImage(await this.blobBitmap(bi), x, y);
+  for (const [bi, x, y, w, h] of def.parts) { const bm = await this.blobBitmap(bi); if (w) cx.drawImage(bm, x, y, w, h); else cx.drawImage(bm, x, y); }
   return createImageBitmap(c);
 };
