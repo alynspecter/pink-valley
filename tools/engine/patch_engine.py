@@ -84,3 +84,65 @@ patch(GLES + 'gles_samplers.cpp', 'uint8_t FSamplerManager::Bind(int texunit, in
       '\treturn (filter & 15) | (disable ? 16 : 0) | ((aniso & 0x3ff) << 5);\n'
       '}\n\n'
       'uint8_t FSamplerManager::Bind(int texunit, int num, int lastval)\n')
+
+# --- 3. Skip redundant per-draw uniform / state uploads ----------------------
+# The GLES renderer re-uploaded the projection, view and normal matrices plus
+# several vec4s on every draw. The buffered matrix uniform had its cache
+# disabled ("breaks 2D menu"): its cache was seeded with VSMatrix(0), which is
+# the *identity*, while a freshly linked program holds all zeros, so the first
+# identity upload got skipped. Seed it with bytes no real matrix has instead.
+patch(GLES + 'gles_shader.h',
+      '\t\tmIndex = glGetUniformLocation(hShader, name);\n\t\tmBuffer = 0;\n\t}\n\n\tvoid Set(const VSMatrix* newvalue)\n\t{\n'
+      '\t\t//if (memcmp(newvalue, &mBuffer, sizeof(mBuffer))) // Breaks 2D menu for some reason..\n',
+      '\t\tmIndex = glGetUniformLocation(hShader, name);\n\t\tmemset((void*)&mBuffer, 0xff, sizeof(mBuffer));\t// [web] never equals a real matrix\n\t}\n\n\tvoid Set(const VSMatrix* newvalue)\n\t{\n'
+      '\t\tif (memcmp(newvalue, &mBuffer, sizeof(mBuffer)))\n')
+# Unbuffered vec4 uniforms (camera position, clip line, detail, glow, split...)
+# become buffered. A new program's uniforms are zero, which matches the zeroed cache.
+patch(GLES + 'gles_shader.h',
+      'class FUniform4f\n{\n\tint mIndex;\n\npublic:\n\tvoid Init(GLuint hShader, const GLchar *name)\n\t{\n'
+      '\t\tmIndex = glGetUniformLocation(hShader, name);\n\t}\n\n\tvoid Set(const float *newvalue)\n\t{\n'
+      '\t\tglUniform4fv(mIndex, 1, newvalue);\n\t}\n\n\tvoid Set(float a, float b, float c, float d)\n\t{\n'
+      '\t\tglUniform4f(mIndex, a, b, c, d);\n\t}\n\n\tvoid Set(PalEntry newvalue)\n\t{\n'
+      '\t\tglUniform4f(mIndex, newvalue.r / 255.f, newvalue.g / 255.f, newvalue.b / 255.f, newvalue.a / 255.f);\n\t}\n',
+      'class FUniform4f\t// [web] buffered: skips uploads of an unchanged value\n{\n\tint mIndex;\n\tfloat mBuffer[4];\n\npublic:\n'
+      '\tvoid Init(GLuint hShader, const GLchar *name)\n\t{\n'
+      '\t\tmIndex = glGetUniformLocation(hShader, name);\n\t\tmemset(mBuffer, 0, sizeof(mBuffer));\n\t}\n\n'
+      '\tvoid Set(const float *newvalue)\n\t{\n'
+      '\t\tif (memcmp(newvalue, mBuffer, sizeof(mBuffer)))\n\t\t{\n'
+      '\t\t\tmemcpy(mBuffer, newvalue, sizeof(mBuffer));\n\t\t\tglUniform4fv(mIndex, 1, newvalue);\n\t\t}\n\t}\n\n'
+      '\tvoid Set(float a, float b, float c, float d)\n\t{\n'
+      '\t\tconst float v[4] = { a, b, c, d };\n\t\tSet(v);\n\t}\n\n'
+      '\tvoid Set(PalEntry newvalue)\n\t{\n'
+      '\t\tSet(newvalue.r / 255.f, newvalue.g / 255.f, newvalue.b / 255.f, newvalue.a / 255.f);\n\t}\n')
+# Constant vertex attributes (colour, normal) are context state in WebGL2 and
+# persist across draws, so only re-send them when they change.
+patch(GLES + 'gles_renderstate.cpp',
+      '\tglVertexAttrib4fv(VATTR_COLOR, &mStreamData.uVertexColor.X);\n\tglVertexAttrib4fv(VATTR_NORMAL, &mStreamData.uVertexNormal.X);\n',
+      '\t// [web] skip unchanged constant attributes\n'
+      '\tif (!mAttribValid || memcmp(mLastVertexColor, &mStreamData.uVertexColor.X, sizeof(mLastVertexColor)))\n\t{\n'
+      '\t\tmemcpy(mLastVertexColor, &mStreamData.uVertexColor.X, sizeof(mLastVertexColor));\n'
+      '\t\tglVertexAttrib4fv(VATTR_COLOR, &mStreamData.uVertexColor.X);\n\t}\n'
+      '\tif (!mAttribValid || memcmp(mLastVertexNormal, &mStreamData.uVertexNormal.X, sizeof(mLastVertexNormal)))\n\t{\n'
+      '\t\tmemcpy(mLastVertexNormal, &mStreamData.uVertexNormal.X, sizeof(mLastVertexNormal));\n'
+      '\t\tglVertexAttrib4fv(VATTR_NORMAL, &mStreamData.uVertexNormal.X);\n\t}\n'
+      '\tmAttribValid = true;\n')
+# Polygon offset was disabled/enabled and set on every draw.
+patch(GLES + 'gles_renderstate.cpp',
+      '\tif (mBias.mFactor == 0 && mBias.mUnits == 0)\n\t{\n\t\tglDisable(GL_POLYGON_OFFSET_FILL);\n\t}\n\telse\n\t{\n'
+      '\t\tglEnable(GL_POLYGON_OFFSET_FILL);\n\t}\n\tglPolygonOffset(mBias.mFactor, mBias.mUnits);\n',
+      '\t// [web] only touch polygon offset state when it changes\n'
+      '\tif (!mBiasValid || mBias.mFactor != mLastBiasFactor || mBias.mUnits != mLastBiasUnits)\n\t{\n'
+      '\t\tif (mBias.mFactor == 0 && mBias.mUnits == 0)\n\t\t{\n\t\t\tglDisable(GL_POLYGON_OFFSET_FILL);\n\t\t}\n\t\telse\n\t\t{\n'
+      '\t\t\tglEnable(GL_POLYGON_OFFSET_FILL);\n\t\t}\n\t\tglPolygonOffset(mBias.mFactor, mBias.mUnits);\n'
+      '\t\tmLastBiasFactor = mBias.mFactor;\n\t\tmLastBiasUnits = mBias.mUnits;\n\t\tmBiasValid = true;\n\t}\n')
+patch(GLES + 'gles_renderstate.cpp',
+      '\tmCurrentVertexBuffer = nullptr;\n\tmCurrentVertexOffsets[0] = mVertexOffsets[0] = 0;\n',
+      '\tmCurrentVertexBuffer = nullptr;\n\tmCurrentVertexOffsets[0] = mVertexOffsets[0] = 0;\n'
+      '\tmAttribValid = false;\t// [web] state caches\n\tmBiasValid = false;\n')
+patch(GLES + 'gles_renderstate.h',
+      '\tuint8_t mLastDepthClamp : 1;\n',
+      '\tuint8_t mLastDepthClamp : 1;\n\n'
+      '\t// [web] caches of GL state last sent (see ApplyShader / ApplyState)\n'
+      '\tbool mAttribValid = false, mBiasValid = false;\n'
+      '\tfloat mLastVertexColor[4] = {}, mLastVertexNormal[4] = {};\n'
+      '\tfloat mLastBiasFactor = 0, mLastBiasUnits = 0;\n')
