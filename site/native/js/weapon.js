@@ -35,6 +35,7 @@ export class Weapons {
     this.psp = new PSprite(this); this.flash = new PSprite(this);
     this.psx = 0; this.psy = WEAPONBOTTOM; this.ready = 0; this.refire = 0;
     this.fire = false; this.alt = false; this.held = false;
+    this.curbob = 0; this.bobbing = false; this.bobX = this.bobY = this.prevBobX = this.prevBobY = 0;
   }
   owned() { return [...this.mo.inv.keys()].map((k) => this.world.db.get(k)).filter((i) => i && i.isA('weapon')); }
 
@@ -68,9 +69,21 @@ export class Weapons {
     this.ready = 1;
     if (!(flags & 1) && this.fire && (!this.held || !w.flags['weapon.noautofire'])) { this.held = true; this.refire = 0; const id = w.label('fire'); if (id >= 0) { this.world.noiseTic = w.flags['weapon.noalert'] ? this.world.noiseTic : this.world.tic; this.psp.setState(id); return; } }
     if (!(flags & 2) && this.alt && !this.altHeld) { this.altHeld = true; const id = w.label('altfire'); if (id >= 0) { this.psp.setState(id); return; } }
-    // bob
-    const p = this.player, t = this.world.tic, b = Math.min(16, p.bob || 0);
-    if (!(flags & 8)) { this.psx = b * Math.cos(t * 2 * Math.PI / 40); this.psy = WEAPONTOP + b * Math.abs(Math.sin(t * 2 * Math.PI / 40)); }
+    this.bobbing = !(flags & 8); // WF_WEAPONBOBBING
+  }
+  // PlayerPawn.BobWeapon: curbob eases toward player.bob; angle = 128*maptime * 360/8192
+  updateBob() {
+    const p = this.player;
+    this.prevBobX = this.bobX; this.prevBobY = this.bobY;
+    const target = this.bobbing ? p.bob || 0 : 0;
+    if (this.curbob !== target) {
+      if (Math.abs(target - this.curbob) <= 1) this.curbob = target;
+      else this.curbob += Math.sign(target - this.curbob) * Math.max(1, Math.abs(this.curbob - target) / 40);
+    }
+    const ang = (128 * this.world.tic) * (2 * Math.PI / 8192);
+    const b = this.bobbing ? p.bob || 0 : this.curbob;
+    if (this.curbob !== 0) { this.bobX = b * Math.cos(ang); this.bobY = b * Math.abs(Math.sin(ang)); }
+    else { this.bobX = 0; this.bobY = 0; }
   }
   lower(speed = 6) {
     this.psy += speed;
@@ -96,7 +109,11 @@ export class Weapons {
     this.fire = !!cmd.fire; this.alt = !!cmd.alt;
     if (!this.fire) this.held = false; if (!this.alt) this.altHeld = false;
     if (this.pending && !this.weapon) this.bringUp();
+    this.bobbing = false;
     this.psp.tick(); this.flash.tick();
+    // A_WeaponReady runs on the frame's first tic only; keep bobbing while in a Ready state
+    if (!this.bobbing && this.weapon && this.psp.state >= 0 && this.world.db.states[this.psp.state].action?.fn?.toLowerCase() === 'a_weaponready') this.bobbing = true;
+    this.updateBob();
   }
 }
 
@@ -120,7 +137,7 @@ export class WeaponRenderer {
     gl.bindVertexArray(null);
   }
   // light: 0..1 multiplier from the player's sector, color [r,g,b]
-  draw(weapons, w, h, light, color) {
+  draw(weapons, w, h, light, color, frac = 1) {
     const gl = this.gl, sp = this.sp; if (!sp.tex) return;
     const scale = h / 200, cx = w / 2;
     gl.useProgram(this.prog.p); gl.bindVertexArray(this.vao); gl.disable(gl.DEPTH_TEST);
@@ -129,7 +146,8 @@ export class WeaponRenderer {
     for (const ps of [weapons.psp, weapons.flash]) {
       if (ps.state < 0 || ps.sprite === 'TNT1') continue;
       const f = sp.frame(ps.sprite, ps.frame, 0); if (!f) continue;
-      const left = cx + (weapons.psx - f.ox - 160) * scale, top = (weapons.psy - f.oy) * scale;
+      const bx = weapons.prevBobX + (weapons.bobX - weapons.prevBobX) * frac, by = weapons.prevBobY + (weapons.bobY - weapons.prevBobY) * frac;
+      const left = cx + (weapons.psx + bx - f.ox - 160) * scale, top = (weapons.psy + by - f.oy) * scale;
       const right = left + f.w * scale, bot = top + f.h * scale;
       const X = (x) => (x / w) * 2 - 1, Y = (y) => 1 - (y / h) * 2;
       let u0 = f.u0, u1 = f.u1; if (f.mirror) [u0, u1] = [u1, u0];

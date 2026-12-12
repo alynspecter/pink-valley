@@ -330,7 +330,7 @@ export class Renderer {
     if (pl && this.weaponRenderer) {
       const sec = Math.max(0, pl.mo.sector), Lv = L.light[sec], c = L.lightColor[sec];
       const shade = 2 - (Lv + 12) / 128, cm = Math.min(31, Math.max(0, (shade - 0.75) * 31));
-      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, 1 - cm / 32, [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]);
+      this.weaponRenderer.draw(pl.weapons, this.canvas.width, this.canvas.height, 1 - cm / 32,  [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255], this.frac ?? 1);
     }
   }
 }

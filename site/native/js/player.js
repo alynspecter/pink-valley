@@ -64,11 +64,11 @@ export class Player {
 
   calcHeight(onGround) {
     const a = this.mo;
-    // bob (P_CalcHeight): movebob 0.25
-    const mom = a.vx * a.vx + a.vy * a.vy;
-    this.bob = Math.min(16, mom * 0.25 / 4);
-    let bob = 0;
-    if (onGround) bob = this.bob / 2 * Math.sin(this.world.tic * 2 * Math.PI / 20);
+    // bob (PlayerPawn.CalcHeight): bob = |vel|^2 * movebob(0.25), max 16;
+    // view moves bob/2 * sin over ViewBobSpeed (20) tics
+    if (this.noclip) this.bob = 0;
+    else this.bob = Math.min(16, (a.vx * a.vx + a.vy * a.vy) * 0.25);
+    const bob = this.bob * Math.sin((this.world.tic / 20) * 2 * Math.PI) * 0.5;
     // view height recovery after landing / stepping
     if (this.landed) { this.deltaViewHeight = this.landed / 8; this.landed = 0; }
     this.viewHeight += this.deltaViewHeight;

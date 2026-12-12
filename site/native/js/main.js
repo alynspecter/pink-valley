@@ -121,7 +121,7 @@ async function boot() {
     if (keys.has('ArrowRight')) pmo.angle -= 2 * dt;
     acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; player.tick(cmd()); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); }
     world.hud.update(dt);
-    player.camera(cam, acc * 35);
+    player.camera(cam, acc * 35); r.frac = acc * 35;
     const c0 = performance.now();
     r.render(cam, now / 1000);
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
