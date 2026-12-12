@@ -1,0 +1,83 @@
+// Player: Doom ticcmd-style input -> thrust, physics per 35 Hz tic,
+// view height with bob, smooth camera interpolation between tics.
+const DEG = Math.PI / 180;
+
+export class Player {
+  constructor(world, physics, actor) {
+    this.world = world; this.phys = physics; this.mo = actor;
+    actor.player = this; actor.flags.solid = true; actor.flags.shootable = true;
+    this.viewHeight = 41; this.deltaViewHeight = 0; this.viewz = actor.z + 41;
+    this.bob = 0; this.moving = false; this.jumpTics = 0;
+    this.speedMul = world.db.num(actor.info, 'speed', 1);
+    this.jumpZ = world.db.num(actor.info, 'player.jumpz', 8);
+    this.useRange = world.db.num(actor.info, 'player.userange', 64);
+    this.viewHeightDef = world.db.num(actor.info, 'player.viewheight', 41);
+    this.viewHeight = this.viewHeightDef;
+    this.prev = { x: actor.x, y: actor.y, z: this.viewz };
+    this.noclip = false;
+  }
+
+  // cmd: {forward:-1..1, side:-1..1, run, jump, use, fly:{up,down}}
+  tick(cmd) {
+    const a = this.mo, P = this.phys;
+    this.prev.x = a.x; this.prev.y = a.y; this.prev.z = this.viewz;
+    const onGround = a.z <= a.floorz + 0.01 || this.noclip;
+    // Doom: forwardmove 25 walk / 50 run; thrust = move/32 per tic (x2048 fixed) scaled by speed
+    const fm = cmd.forward * (cmd.run ? 50 : 25), sm = cmd.side * (cmd.run ? 40 : 24);
+    const k = this.speedMul / 32 * (onGround ? 1 : 0.00390625);
+    const ca = Math.cos(a.angle), sa = Math.sin(a.angle);
+    if (fm) { a.vx += ca * fm * k; a.vy += sa * fm * k; }
+    if (sm) { a.vx += sa * sm * k; a.vy -= ca * sm * k; }
+    this.moving = !!(fm || sm);
+    if (this.noclip) {
+      a.x += a.vx; a.y += a.vy; a.vx *= 0.90625; a.vy *= 0.90625;
+      if (cmd.up) a.z += 12; if (cmd.down) a.z -= 12;
+      a.sector = this.world.level.sectorAt(a.x, a.y);
+      this.viewz = a.z + this.viewHeight;
+      return;
+    }
+    if (cmd.jump && onGround && this.jumpTics <= 0) { a.vz = this.jumpZ; this.jumpTics = 18; }
+    if (this.jumpTics > 0) this.jumpTics--;
+    const oz = a.z;
+    P.xyMovement(a);
+    P.zMovement(a);
+    // stepped up: squish the view and let it recover (P_ZMovement)
+    if (onGround && a.z > oz && a.z - oz <= 24 && a.vz <= 0) { this.viewHeight -= a.z - oz; this.deltaViewHeight = (this.viewHeightDef - this.viewHeight) / 8; }
+    if (cmd.use && !this.useHeld) this.use();
+    this.useHeld = cmd.use;
+    this.calcHeight(onGround);
+  }
+
+  calcHeight(onGround) {
+    const a = this.mo;
+    // bob (P_CalcHeight): movebob 0.25
+    const mom = a.vx * a.vx + a.vy * a.vy;
+    this.bob = Math.min(16, mom * 0.25 / 4);
+    let bob = 0;
+    if (onGround) bob = this.bob / 2 * Math.sin(this.world.tic * 2 * Math.PI / 20);
+    // view height recovery after landing / stepping
+    if (this.landed) { this.deltaViewHeight = this.landed / 8; this.landed = 0; }
+    this.viewHeight += this.deltaViewHeight;
+    if (this.viewHeight > this.viewHeightDef) { this.viewHeight = this.viewHeightDef; this.deltaViewHeight = 0; }
+    if (this.viewHeight < this.viewHeightDef / 2) { this.viewHeight = this.viewHeightDef / 2; if (this.deltaViewHeight <= 0) this.deltaViewHeight = 1 / 65536; }
+    if (this.deltaViewHeight) { this.deltaViewHeight += 0.25; if (!this.deltaViewHeight) this.deltaViewHeight = 1 / 65536; }
+    // smooth step-ups: if z jumped up, start from below like Doom's viewheight squish
+    this.viewz = a.z + this.viewHeight + bob;
+    if (this.viewz > a.ceilingz - 4) this.viewz = a.ceilingz - 4;
+  }
+
+  use() {
+    const hit = this.phys.useTrace(this.mo, this.useRange);
+    if (hit) this.world.activateLine?.(this.mo, hit.line, hit.side, 'use');
+  }
+
+  // camera position interpolated between the last two tics
+  camera(cam, frac) {
+    const a = this.mo;
+    cam.x = this.prev.x + (a.x - this.prev.x) * frac;
+    cam.y = this.prev.y + (a.y - this.prev.y) * frac;
+    cam.z = this.prev.z + (this.viewz - this.prev.z) * frac;
+    cam.yaw = a.angle; cam.pitch = this.pitch || 0;
+  }
+}
+export { DEG };

@@ -5,6 +5,12 @@ import { Renderer, compile } from './renderer.js';
 import { ClassDB } from './classes.js';
 import { World } from './world.js';
 import { Sprites } from './sprites.js';
+import { Physics } from './physics.js';
+import { Player } from './player.js';
+import './worldapi.js';
+import { Specials } from './specials.js';
+import { ACSVM } from './acs.js';
+import { Hud } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -44,44 +50,59 @@ async function boot() {
   $('msg').textContent = '';
   console.log(`map ${mapName}: load ${(t1 - t0) | 0}ms, textures ${(t2 - t1) | 0}ms, mesh ${(t3 - t2) | 0}ms; ${level.nverts} verts, ${level.drawLists.length} draw lists, ${tx.buckets.length} buckets`);
 
-  // camera at player 1 start
-  const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fly: params.has('fly') };
-  for (let i = 0; i < map.things; i++) if (map.thI[i * 9] === 1) { cam.x = map.thF[i * 9]; cam.y = map.thF[i * 9 + 1]; cam.yaw = (map.thF[i * 9 + 3] * Math.PI) / 180; break; }
-  if (params.get('pos')) { const p = params.get('pos').split(',').map(Number); cam.x = p[0]; cam.y = p[1]; if (p.length > 2) cam.yaw = (p[2] * Math.PI) / 180; if (p.length > 3) { cam.z = p[3]; cam.fly = true; } }
-  const s0 = level.sectorAt(cam.x, cam.y);
-  if (!cam.fly || !cam.z) cam.z = (s0 >= 0 ? level.floorZ(s0, cam.x, cam.y) : 0) + 41;
+  // player at player 1 start
+  const phys = new Physics(level, world); world.physics = phys;
+  for (const a of world.actors) if (a.flags.solid) phys.linkThing(a);
+  let px = 0, py = 0, pang = 0;
+  for (let i = 0; i < map.things; i++) if (map.thI[i * 9] === 1) { px = map.thF[i * 9]; py = map.thF[i * 9 + 1]; pang = map.thF[i * 9 + 3]; break; }
+  let fly = params.has('fly'), pz = null;
+  if (params.get('pos')) { const p = params.get('pos').split(',').map(Number); px = p[0]; py = p[1]; if (p.length > 2) pang = p[2]; if (p.length > 3) { pz = p[3]; fly = true; } }
+  const pcls = (info.playerclass || 'tilin').toLowerCase();
+  const s0 = level.sectorAt(px, py);
+  const pmo = world.spawn(db.get(pcls) ? pcls : 'doomplayer', px, py, pz ?? (s0 >= 0 ? level.floorZ(s0, px, py) : 0), pang * Math.PI / 180);
+  const player = new Player(world, phys, pmo); world.player = player;
+  world.textures = tx; world.renderer = r; world.levelNum = maps.indexOf(info) + 1;
+  world.hud = new Hud($('overlay'));
+  world.specials = new Specials(world);
+  world.acs = new ACSVM(world, map.acs);
+  world.onExit = (secret) => { const next = secret && info.secretnext ? info.secretnext : info.next; if (next) location.search = '?map=' + String(next).replace(/"/g, ''); };
+  world.acs.startOpen(); world.acs.startEnter(pmo);
+  phys.checkPosition(pmo, px, py); pmo.floorz = phys.tmfloorz; pmo.ceilingz = phys.tmceilingz;
+  if (pz === null) pmo.z = pmo.floorz;
+  player.noclip = fly; player.calcHeight(true); player.prev.z = player.viewz;
+  const cam = { x: px, y: py, z: player.viewz, yaw: pmo.angle, pitch: 0 };
 
   // input
   const keys = new Set();
-  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyF') cam.fly = !cam.fly; });
+  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyF') { player.noclip = !player.noclip; pmo.vz = 0; } });
   addEventListener('keyup', (e) => keys.delete(e.code));
   canvas.addEventListener('click', () => canvas.requestPointerLock?.());
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;
-    cam.yaw -= e.movementX * 0.0025; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - e.movementY * 0.0025));
+    pmo.angle -= e.movementX * 0.0025; player.pitch = Math.max(-1.5, Math.min(1.5, (player.pitch || 0) - e.movementY * 0.0025));
+  });
+  const cmd = () => ({
+    forward: (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0),
+    side: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
+    run: keys.has('ShiftLeft') || keys.has('ShiftRight'), jump: keys.has('Space'), use: keys.has('KeyE'),
+    up: keys.has('Space'), down: keys.has('KeyC'),
   });
 
-  window.pv = { level, r, tx, cam, map, world, db, sprites };
+  window.pv = { level, r, tx, cam, map, world, db, sprites, phys, player };
   let last = performance.now(), acc = 0, frames = 0, fpsT = last, fps = 0, cpu = 0, tic = 0;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    const sp = (keys.has('ShiftLeft') ? 600 : 250) * dt;
-    const fx = Math.cos(cam.yaw), fy = Math.sin(cam.yaw);
-    if (keys.has('KeyW')) { cam.x += fx * sp; cam.y += fy * sp; }
-    if (keys.has('KeyS')) { cam.x -= fx * sp; cam.y -= fy * sp; }
-    if (keys.has('KeyA')) { cam.x -= fy * sp; cam.y += fx * sp; }
-    if (keys.has('KeyD')) { cam.x += fy * sp; cam.y -= fx * sp; }
-    if (keys.has('ArrowLeft')) cam.yaw += 2 * dt;
-    if (keys.has('ArrowRight')) cam.yaw -= 2 * dt;
-    if (cam.fly) { if (keys.has('Space')) cam.z += sp; if (keys.has('KeyC')) cam.z -= sp; }
-    else { const s = level.sectorAt(cam.x, cam.y); if (s >= 0) cam.z = level.floorZ(s, cam.x, cam.y) + 41; }
-    acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; tx.tick(); world.tickAll(); }
+    if (keys.has('ArrowLeft')) pmo.angle += 2 * dt;
+    if (keys.has('ArrowRight')) pmo.angle -= 2 * dt;
+    acc += dt; while (acc >= 1 / 35) { acc -= 1 / 35; tic++; player.tick(cmd()); tx.tick(); world.tickAll(); world.specials.tick(); world.acs.tick(); }
+    world.hud.update(dt);
+    player.camera(cam, acc * 35);
     const c0 = performance.now();
     r.render(cam, now / 1000);
     cpu = cpu * 0.95 + (performance.now() - c0) * 0.05;
     frames++;
     if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
-    $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws} sprites ${r.stats.sprites || 0}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${cam.fly ? ' fly' : ''}`;
+    $('hud').textContent = `${fps.toFixed(0)} fps  cpu ${cpu.toFixed(2)} ms  draws ${r.stats.draws} sprites ${r.stats.sprites || 0}  ${canvas.width}x${canvas.height}\n${cam.x.toFixed(0)},${cam.y.toFixed(0)},${cam.z.toFixed(0)} sec ${level.sectorAt(cam.x, cam.y)}${player.noclip ? ' fly' : ''}`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -90,6 +111,7 @@ async function boot() {
   window.pvBench = (n = 200) => {
     const px = new Uint8Array(4); const t = performance.now();
     for (let i = 0; i < n; i++) { cam.yaw += 0.01; r.render(cam, i / 60); }
+    cam.yaw -= 0.01 * n;
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const ms = (performance.now() - t) / n; return { msPerFrame: +ms.toFixed(3), fps: Math.round(1000 / ms) };
   };
