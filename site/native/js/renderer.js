@@ -17,6 +17,7 @@ uniform highp sampler2D uSectors;
 uniform highp sampler2D uScroll;
 uniform float uLevelFog;
 uniform float uExtraLight;
+uniform vec3 uCam;
 out vec3 vWorld;
 out vec2 vUV;
 flat out float vLayer;
@@ -53,6 +54,7 @@ void main() {
   vFog = vec4(s2.rgb, density * (-1.442692 / 64000.0));
   vWorld = aPos;
   gl_Position = uVP * vec4(aPos, 1.0);
+  if (((aFlags & 16u) != 0u && uCam.z <= aPos.z) || ((aFlags & 32u) != 0u && uCam.z >= aPos.z)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 const WORLD_FS = `#version 300 es

@@ -8,21 +8,21 @@ const C = {
   true: 1, false: 0, null: 0,
   chan_auto: 0, chan_weapon: 1, chan_voice: 2, chan_item: 3, chan_body: 4, chan_5: 5, chan_6: 6, chan_7: 7, chan_listenerz: 8, chan_maybe_local: 16, chan_ui: 32, chan_nopause: 64, chan_loop: 256, chan_nostop: 4096, chan_overlap: 8192,
   attn_none: 0, attn_norm: 1, attn_idle: 1.001, attn_static: 3,
-  aaptr_default: 0, aaptr_null: 1, aaptr_target: 2, aaptr_master: 4, aaptr_tracer: 8, aaptr_player_gettarget: 16, aaptr_player1: 32,
+  aaptr_default: 0, aaptr_null: 1, aaptr_target: 2, aaptr_master: 4, aaptr_tracer: 8, aaptr_player_gettarget: 16, aaptr_player_getconversation: 32, aaptr_player1: 64, aaptr_friendplayer: 0x4000, aaptr_linetarget: 0x8000,
   ptr_target: 2, ptr_master: 4, ptr_tracer: 8,
   cmf_aimoffset: 1, cmf_aimdirection: 2, cmf_trackowner: 4, cmf_checktargetdead: 8, cmf_absolutepitch: 16, cmf_offsetpitch: 32, cmf_savepitch: 64, cmf_absoluteangle: 128, cmf_badpitch: 256,
   sxf_transfertranslation: 1, sxf_absoluteposition: 2, sxf_absoluteangle: 4, sxf_absolutemomentum: 8, sxf_absolutevelocity: 8, sxf_setmaster: 16, sxf_nocheckposition: 32, sxf_telefrag: 64, sxf_clientside: 128, sxf_transferambushflag: 256, sxf_transferpitch: 512, sxf_transferpointers: 1024, sxf_useblood: 2048, sxf_clearcallertid: 4096, sxf_multiplyspeed: 8192, sxf_transferscale: 16384, sxf_transferspecial: 32768, sxf_clearcallerspecial: 65536, sxf_transferstencilcol: 131072, sxf_transferalpha: 262144, sxf_transferrenderstyle: 524288, sxf_settarget: 1048576, sxf_settracer: 2097152, sxf_nopointers: 4194304, sxf_originator: 8388608, sxf_transfersprite: 16777216, sxf_transferroll: 33554432, sxf_isTarget: 67108864, sxf_istarget: 67108864, sxf_ismaster: 134217728, sxf_istracer: 268435456,
   cvf_relative: 1, cvf_replace: 2,
   cpf_useammo: 1, cpf_daggersound: 2, cpf_pullin: 4, cpf_norandompuff: 8, cpf_nonturn: 16, cpf_steal_armor: 32,
   xf_hurtsource: 1, xf_notmissile: 4, xf_explicitdamagetype: 8, xf_noaffectsource: 16, xf_nosplash: 16, xf_thrustz: 32, xf_thrustless: 64, xf_nodamage: 128, xf_circular: 256,
-  lof_noseesound: 1, lof_nosoundcheck: 1, lof_drop: 2, lof_dontchasegoal: 4, lof_nosightcheck: 8, lof_fulvolseesound: 16, lof_nojump: 32,
-  chf_fastchase: 1, chf_nofrightened: 2, chf_noplaywalk: 4, chf_resurrect: 8, chf_noplayactive: 16, chf_nopostattackturn: 128, chf_stopifblocked: 256, chf_dontturn: 2048, chf_dontmove: 4096, chf_norandomturn: 8192,
-  wrf_noprimary: 1, wrf_nosecondary: 2, wrf_noswitch: 4, wrf_nofire: 3, wrf_nobob: 8, wrf_allowreload: 16, wrf_allowzoom: 32, wrf_disableswitch: 64, wrf_allowuser1: 128,
+  lof_nosightcheck: 1, lof_nosoundcheck: 2, lof_dontchasegoal: 4, lof_noseesound: 8, lof_fullvolseesound: 16, lof_nojump: 32,
+  chf_fastchase: 1, chf_noplayactive: 2, chf_nightmarefast: 4, chf_resurrect: 8, chf_dontmove: 16, chf_norandomturn: 32, chf_nodirectionturn: 64, chf_nopostattackturn: 128, chf_stopifblocked: 256, chf_dontidle: 512, chf_dontlookallaround: 1024, chf_dontturn: 416,
+  wrf_nobob: 1, wrf_noswitch: 2, wrf_noprimary: 4, wrf_nosecondary: 8, wrf_nofire: 12, wrf_allowreload: 16, wrf_allowzoom: 32, wrf_disableswitch: 64, wrf_allowuser1: 128, wrf_allowuser2: 256, wrf_allowuser3: 512, wrf_allowuser4: 1024,
   fbf_useammo: 1, fbf_norandom: 2, fbf_explicitangle: 4, fbf_nopitch: 8, fbf_noflash: 16, fbf_norandompuff: 32,
   cbaf_aimfacing: 1, cbaf_norandom: 2, cbaf_explicitangle: 4, cbaf_nopitch: 8, cbaf_norandompuff: 16,
   ffmf_useammo: 1, cmf_checkmissile: 0,
   stf_noplaysound: 0, rsf_fog: 1, rsf_keepangle: 2, rsf_telefrag: 4,
-  cpxf_ancestor: 1, cpxf_lessorequal: 2, cpxf_nomonsters: 4, cpxf_checksight: 8, cpxf_setmaster: 16, cpxf_settarget: 32, cpxf_settracer: 64, cpxf_farthest: 128, cpxf_closest: 256, cpxf_setonptr: 512, cpxf_countdead: 1024, cpxf_deadonly: 2048, cpxf_exact: 4096,
+  cpxf_ancestor: 1, cpxf_lessorequal: 2, cpxf_noz: 4, cpxf_countdead: 8, cpxf_deadonly: 16, cpxf_exact: 32, cpxf_settarget: 64, cpxf_setmaster: 128, cpxf_settracer: 256, cpxf_farthest: 512, cpxf_closest: 1024, cpxf_setonptr: 2048, cpxf_checksight: 4096,
   slf_fixed: 0, jlosf_proj: 1, jlosf_noactors: 2, jlosf_combatant: 4, jlosf_alerted: 8,
   sf_fullbright: 0, dmss_foilinvul: 1, dmss_affectarmor: 2, dmss_kill: 4, dmss_nofactor: 8, kill_noaffectpointers: 0,
   style_none: 0, style_normal: 1, style_fuzzy: 2, style_soultrans: 3, style_optfuzzy: 4, style_stencil: 5, style_translucent: 6, style_add: 7, style_shaded: 8, style_translucentstencil: 9, style_shadow: 10, style_subtract: 11, style_addstencil: 12, style_addshaded: 13,
@@ -179,7 +179,7 @@ export class Actions {
   missing(fn) { if (!this.miss) this.miss = new Set(); const k = fn.toLowerCase(); if (!this.miss.has(k)) { this.miss.add(k); console.warn('action not implemented:', fn); } }
 
   // ---- helpers ------------------------------------------------------------------
-  ptr(a, p) { if (!p) return a; if (p === 2) return a.target; if (p === 4) return a.master; if (p === 8) return a.tracer; if (p === 1) return null; if (p === 32 || p === 16) return this.W.player?.mo; return a; }
+  ptr(a, p) { if (!p) return a; if (p === 2) return a.target; if (p === 4) return a.master; if (p === 8) return a.tracer; if (p === 1) return null; if (p === 64 || p === 0x4000) return this.W.player?.mo; if (p === 16) return a.player ? this.aimLine(a, a.angle, 8192, 35 * DEG).target : null; return a; }
   dist(a, b) { return Math.hypot(b.x - a.x, b.y - a.y); }
   dist3(a, b) { return Math.hypot(b.x - a.x, b.y - a.y, b.z + b.height / 2 - (a.z + a.height / 2)); }
   angleTo(a, b) { return Math.atan2(b.y - a.y, b.x - a.x); }
@@ -187,6 +187,16 @@ export class Actions {
   rnd(n = 256) { return Math.floor(Math.random() * n); }
   random2() { return this.rnd(256) - this.rnd(256); }
   sound(a, snd, chan, vol, loop, attn) { this.W.audio?.sound(snd, a, vol ?? 1, chan ?? 0, !!loop, attn ?? 1); }
+  // Actor.CheckInventory: amount > 0 -> have at least that many; amount 0 -> at the item's MaxAmount
+  checkInv(t, cls, amount = 0) {
+    if (!t || !cls) return false;
+    const key = String(cls).toLowerCase(); if (!t.inv.has(key) && key !== 'health') return false;
+    const n = this.W.countInv(t, cls);
+    if (amount > 0) return n >= amount;
+    const info = this.W.db.get(key);
+    const max = t.ammoMax?.get(info?.name || key) ?? (info ? this.W.db.num(info, 'inventory.maxamount', 1) : 1);
+    return n >= max;
+  }
   sndProp(a, k) { const v = a.info.props[k]; return v && v[0]; }
 
   spawnMissile(src, cls, z, ang, pitch, target) {
@@ -261,12 +271,8 @@ export class Actions {
     // flow
     a_jump(a, chance, ...labels) { if (labels.length && this.rnd(256) < chance) return this.findState(a, labels[this.rnd(labels.length)]); },
     a_jumpif(a, cond, label) { if (cond) return this.findState(a, label); },
-    a_jumpifinventory(a, cls, amount, label, ptr) {
-      const t = this.ptr(a, ptr); if (!t) return; const n = this.W.countInv(t, cls);
-      const max = this.W.db.get(cls) ? this.W.db.num(this.W.db.get(cls), 'inventory.maxamount', 1) : 1;
-      if (amount > 0 ? n >= amount : n >= max && n > 0) return this.findState(a, label);
-    },
-    a_jumpifintargetinventory(a, cls, amount, label) { const t = a.target; if (!t) return; const n = this.W.countInv(t, cls); if (amount > 0 ? n >= amount : n > 0) return this.findState(a, label); },
+    a_jumpifinventory(a, cls, amount, label, ptr) { if (this.checkInv(this.ptr(a, ptr), cls, amount)) return this.findState(a, label); },
+    a_jumpifintargetinventory(a, cls, amount, label, ptr) { if (a.target && this.checkInv(this.ptr(a.target, ptr), cls, amount)) return this.findState(a, label); },
     a_jumpifhealthlower(a, hp, label, ptr) { const t = this.ptr(a, ptr); if (t && t.health < hp) return this.findState(a, label); },
     a_jumpifcloser(a, d, label, noz) { const t = a.player ? null : a.target; if (t && (noz ? this.dist(a, t) : this.dist3(a, t)) < d && this.sight(a, t)) return this.findState(a, label); },
     a_jumpiftargetinsidemeleerange(a, label) { if (this.inMelee(a)) return this.findState(a, label); },
@@ -276,10 +282,22 @@ export class Actions {
     a_checkceiling(a, label) { if (a.z + a.height >= a.ceilingz - 0.5) return this.findState(a, label); },
     a_checkflag(a, flag, label, ptr) { const t = this.ptr(a, ptr); if (t && t.flags[String(flag).toLowerCase().replace(/^.*\./, '')]) return this.findState(a, label); },
     a_checkrange(a, d, label) { const p = this.W.player?.mo; if (!p || this.dist3(a, p) > d) return this.findState(a, label); },
-    a_checkproximity(a, label, cls, d, count = 1, flags = 0) {
+    // A_CheckProximity (GZDoom): exact class unless ANCESTOR; z-range unless NOZ; dead ones only with COUNTDEAD/DEADONLY
+    a_checkproximity(a, label, cls, d, count = 1, flags = 0, ptr = 0) {
+      const ref = this.ptr(a, ptr); if (!ref) return;
       cls = String(cls).toLowerCase(); let n = 0;
-      for (const t of this.W.actors) { if (!t.alive || t === a || !(t.cls === cls || t.info.isA(cls))) continue; if (!(flags & 1024) && t.health <= 0 && t.flags.ismonster) continue; if (this.dist3(a, t) <= d) n++; }
-      if (flags & 2 ? n <= count : n >= count) return this.findState(a, label);
+      for (const t of this.W.actors) {
+        if (!t.alive || t === ref || t === a) continue;
+        if (flags & 1 ? !t.info.isA(cls) : t.cls !== cls) continue;
+        if (this.dist(ref, t) >= d) continue;
+        if (!(flags & 4) && !(ref.z > t.z ? ref.z - (t.z + t.height) < d : t.z - (ref.z + ref.height) < d)) continue;
+        if (flags & 4096 && !this.sight(t, ref)) continue;
+        const dead = t.health <= 0 && t.flags.ismonster;
+        if (dead ? !(flags & 24) : flags & 16) continue;
+        n++;
+      }
+      const ok = n === count || (n < count ? !!(flags & 2) && !(flags & 32) : !(flags & 34));
+      if (ok) return this.findState(a, label);
     },
     a_countdown(a) { if (--a.reactionTime <= 0) { this.W.kill(a, null, 'None'); } },
     resolvestate(a, label) { return label === null || label === 0 ? null : { state: this.findState(a, label) }; },
@@ -290,6 +308,7 @@ export class Actions {
     frandom(a, lo, hi) { return lo + Math.random() * (hi - lo); },
     randompick(a, ...v) { return v[this.rnd(v.length)]; },
     countinv(a, cls, ptr) { const t = this.ptr(a, ptr); return t ? this.W.countInv(t, cls) : 0; },
+    checkinventory(a, cls, amount = 0, ptr) { return this.checkInv(this.ptr(a, ptr), cls, amount); },
     distance3d(a, other) { return other ? this.dist3(a, other) : 0; },
     distance2d(a, other) { return other ? this.dist(a, other) : 0; },
     getmaxhealth(a) { return this.W.db.num(a.info, 'health', 1000); },
@@ -300,8 +319,10 @@ export class Actions {
     destroy(a) { a.destroy(); },
 
     // look & chase (P_LookForPlayers / A_Chase)
-    a_look(a) { this.look(a, 0); }, a_look2(a) { this.look(a, 0); }, a_turretlook(a) { this.look(a, 0); },
-    a_lookex(a, flags = 0, minseedist = 0, maxseedist = 0, maxheardist = 0, fov = 0, label) { this.look(a, flags, maxseedist, fov, label); },
+    a_look(a) { return this.look(a); }, a_look2(a) { return this.look(a); }, a_turretlook(a) { return this.look(a); },
+    a_lookex(a, flags = 0, minseedist = 0, maxseedist = 0, maxheardist = 0, fov = 0, label) { return this.lookEx(a, flags, minseedist, maxseedist, maxheardist, fov, label); },
+    a_alertmonsters(a, maxdist = 0, flags = 0) { const t = flags & 1 || !a.player && a.target ? a.target : a; if (t) this.W.noiseAlert(a.player ? a : t, a.player ? a : t, maxdist); },
+    a_clearlastheard(a) { a.lastHeard = null; },
     a_wander(a) { this.wander(a); },
     a_chase(a, melee, missile, flags = 0) { this.chase(a, melee, missile, flags); },
     a_vilechase(a) { this.chase(a); },
@@ -537,41 +558,105 @@ export class Actions {
   // ---- AI helpers -----------------------------------------------------------------
   inMelee(a) { const t = a.target; if (!t) return false; const r = this.W.db.num(a.info, 'meleerange', 44) + t.radius; return this.dist(a, t) < r && t.z <= a.z + a.height && t.z + t.height >= a.z && this.sight(a, t); }
 
-  look(a, flags = 0, maxdist = 0, fov = 0, label) {
-    const p = this.W.player?.mo; if (!p || p.health <= 0 || a.flags.friendly) return;
-    if (a.flags.dormant) return;
-    // sound alert from the player's noise, or sight
-    const d = this.dist(a, p);
-    if (maxdist && d > maxdist) return;
-    let seen = false;
-    if (this.W.noiseTic && this.W.tic - this.W.noiseTic < 4 && this.W.noiseSector !== undefined && d < 1024 && !a.flags.ambush) seen = this.sight(a, p) || d < 512;
-    if (!seen) {
-      if (!a.flags.lookallaround && !(flags & 2) && d > 64) { let df = Math.abs(((this.angleTo(a, p) - a.angle + 3 * Math.PI) % (2 * Math.PI)) - Math.PI); if (df > Math.PI / 2) return; }
-      seen = this.sight(a, p);
+  // ---- GZDoom P_IsVisible / P_LookForPlayers / A_Look / A_LookEx (p_enemy.cpp) ----
+  isFriend(a, b) { return !!(a.flags.friendly && (b.flags.friendly || b.player)); }
+  meleeRange(a) { const v = parseFloat(a.info.props.meleerange?.[0]); return Number.isFinite(v) ? v : 44; }
+  isVisible(a, o, allaround, P) {
+    if (!o) return false;
+    const maxd = P ? P.max : 0, mind = P ? P.min : 0, fov = allaround ? 0 : P ? P.fov : 180;
+    const d = this.dist(a, o);
+    if (maxd && d > maxd) return false;
+    if (mind && d < mind) return false;
+    if (fov) {
+      let an = this.angleTo(a, o) - a.angle; an = Math.abs(Math.atan2(Math.sin(an), Math.cos(an))) / DEG;
+      if (an > fov / 2 && (mind || d > this.meleeRange(a) + a.radius)) return false; // real close: react anyway
     }
-    if (!seen) return;
-    a.target = p; a.threshold = 0;
-    const snd = this.sndProp(a, 'seesound'); if (snd && !(flags & 1)) this.sound(a, snd, 2);
-    const id = label ? this.findState(a, label) : a.info.label('see');
-    if (id >= 0) return a.setState(id);
+    return this.sight(a, o);
+  }
+  lookForPlayers(a, allaround, P) {
+    if (a.hateTid) { const t = a.target; if (t && t.alive && t.health > 0 && this.isVisible(a, t, allaround, P)) return true; }
+    if (a.flags.friendly) return false; // no hostile monsters for friends to find here
+    const p = this.W.player?.mo;
+    if (!p || p.health <= 0 || !p.alive || this.W.player.notarget) return false;
+    if (!this.isVisible(a, p, allaround, P)) return false;
+    a.target = p; return true;
+  }
+  seeYou(a, flags, label) {
+    const snd = this.sndProp(a, 'seesound');
+    if (snd && !(flags & 8)) this.sound(a, snd, 2, 1, false, flags & 16 ? 0 : 1);
+    if (a.target && !a.inChase && !(flags & 32)) { const id = label ? this.findState(a, label) : a.info.label('see'); if (id >= 0) return a.setState(id); }
+  }
+  heard(a, flags = 0, maxheard = 0) {
+    if (a.hateTid) return a.target;
+    if (flags & 2) return null; // LOF_NOSOUNDCHECK
+    let t = a.lastHeard;
+    if (t && (t.health <= 0 || !t.alive)) t = null;
+    else if (t && maxheard && this.dist(a, t) > maxheard) { t = null; a.lastHeard = null; }
+    return t;
+  }
+  look(a) {
+    if (a.flags.dormant) return;
+    a.threshold = 0;
+    const targ = this.heard(a);
+    if (targ && targ.flags.shootable) {
+      if (this.isFriend(a, targ)) {
+        if (this.lookForPlayers(a, a.flags.lookallaround, null)) return this.seeYou(a, 0);
+        const see = a.info.label('see'); if (see >= 0) return a.setState(see);
+        return this.wander(a);
+      }
+      a.target = targ;
+      if (!a.flags.ambush || this.sight(a, targ)) return this.seeYou(a, 0);
+    }
+    if (!this.lookForPlayers(a, a.flags.lookallaround, null)) return;
+    return this.seeYou(a, 0);
+  }
+  // flags: 1 NOSIGHTCHECK, 2 NOSOUNDCHECK, 4 DONTCHASEGOAL, 8 NOSEESOUND, 16 FULLVOLSEESOUND, 32 NOJUMP
+  lookEx(a, flags = 0, mind = 0, maxd = 0, maxheard = 0, fov = 0, label) {
+    if (a.flags.dormant) return;
+    const P = { fov: fov || 180, min: mind, max: maxd };
+    a.threshold = 0;
+    const targ = this.heard(a, flags, maxheard);
+    if (targ && targ.flags.shootable) {
+      if (this.isFriend(a, targ)) {
+        if (a.flags.standstill) return;
+        if (!(flags & 1) && this.lookForPlayers(a, a.flags.lookallaround, P)) return this.seeYou(a, flags, label);
+        if (a.inChase) return;
+        const id = label ? this.findState(a, label) : a.info.label('see');
+        return id >= 0 ? a.setState(id) : this.wander(a);
+      }
+      a.target = targ === a ? null : targ;
+      if (a.target) {
+        if (!a.flags.ambush) return this.seeYou(a, flags, label);
+        const d = this.dist(a, a.target);
+        if (this.sight(a, a.target) && (!mind || d > mind) && (!maxd || d < maxd)) return this.seeYou(a, flags, label);
+      }
+    }
+    if (flags & 1) return; // LOF_NOSIGHTCHECK: only noise wakes it
+    if (!this.lookForPlayers(a, a.flags.lookallaround, P)) return;
+    return this.seeYou(a, flags, label);
   }
 
   wander(a) { if (--a.moveCount < 0 || !this.move(a)) { a.moveDir = this.rnd(8); a.moveCount = this.rnd(32); } a.angle = a.moveDir * 45 * DEG; }
 
   chase(a, melee, missile, flags = 0) {
+    if (a.inChase) return; // MF7_INCHASE
+    a.inChase = true;
+    try { return this.chase1(a, melee, missile, flags); } finally { a.inChase = false; }
+  }
+  chase1(a, melee, missile, flags = 0) {
     const W = this.W;
     if (a.reactionTime > 0) a.reactionTime--;
     if (a.threshold > 0) a.threshold--;
     // turn towards movement direction
-    if (a.moveDir !== undefined && a.moveDir < 8 && !(flags & 2048)) {
+    if (a.moveDir !== undefined && a.moveDir < 8 && !(flags & 64)) {
       const want = a.moveDir * 45 * DEG; let d = want - a.angle; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       if (d > 0.01) a.angle += Math.min(d, 45 * DEG); else if (d < -0.01) a.angle -= Math.min(-d, 45 * DEG);
     }
     const t = a.target;
     if (!t || t.health <= 0 || !t.alive) {
       a.target = null;
-      this.look(a, 2);
-      if (!a.target) this.setIdle(a);
+      if (this.lookForPlayers(a, true, null)) return; // got a new target
+      if (flags & 512 || a.flags.friendly) this.wander(a); else this.setIdle(a);
       return;
     }
     if (a.flags.justattacked) { a.flags.justattacked = false; this.newChaseDir(a); return; }
@@ -581,7 +666,7 @@ export class Actions {
     // missile
     const missileState = missile === undefined ? a.info.label('missile') : missile ? this.findState(a, missile) : -1;
     if (missileState >= 0 && a.moveCount <= 0 && this.checkMissileRange(a)) { a.flags.justattacked = true; return a.setState(missileState); }
-    if (flags & 4096) return;
+    if (flags & 16) return; // CHF_DONTMOVE
     if (--a.moveCount < 0 || !this.move(a)) this.newChaseDir(a);
     // active sound
     if (this.rnd(256) < 3) { const s = this.sndProp(a, 'activesound'); if (s) this.sound(a, s, 2); }
@@ -589,7 +674,7 @@ export class Actions {
 
   // SetIdle: back to the Idle/Spawn sequence unless already in it
   inSequence(a, start) { const st = this.W.db.states; let id = start; for (let i = 0; i < 64 && id >= 0; i++) { if (id === a.state) return true; id = st[id].nextId; } return false; }
-  setIdle(a) { let id = a.info.label('idle'); if (id < 0) id = a.info.label('spawn'); if (id >= 0 && !this.inSequence(a, id)) a.setState(id); }
+  setIdle(a) { let id = a.info.label('idle'); if (id < 0) id = a.info.label('spawn'); if (id >= 0) a.setState(id); } // AActor::SetIdle restarts the sequence
 
   checkMissileRange(a) {
     const t = a.target; if (!t || !this.sight(a, t)) return false;

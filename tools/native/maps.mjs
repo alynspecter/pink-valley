@@ -299,12 +299,30 @@ export function convertMap(name, wadBuf, texIndex) {
   // floor polygons -> triangles per sector
   const polys = L.ZNODES ? glNodesPolys(L.ZNODES, V.length, sideSector, LN) : L.NODES ? bspPolys(L, verts, sideSector, LN) : null;
   if (!polys) { var bad = 0, extra = []; return finish(outlineTris(V, LN, SE.length, sideSector)); }
-  var extra = []; let bySec = SE.map(() => []);
+  var extra = []; let bySec = SE.map(() => []); var info2 = {};
   var bad = 0;
   for (const { sector, poly } of polys) {
     if (sector < 0) { bad++; continue; }
     const idx = poly.map((p) => (p.v !== undefined ? p.v : (extra.push(p.x, p.y), V.length + extra.length / 2 - 1)));
     for (let k = 1; k + 1 < idx.length; k++) bySec[sector].push(idx[0], idx[k], idx[k + 1]);
+  }
+  // Vanilla NODES snap split vertices to whole units, so BSP-cut floor pieces leave
+  // hairline cracks against walls and each other (GZDoom never draws with them; it
+  // builds its own GL nodes). Prefer exact outline triangulation from the linedefs,
+  // keeping the BSP pieces only for sectors whose outline is malformed.
+  if (!L.ZNODES) {
+    const outline = outlineTris(V, LN, SE.length, sideSector, true);
+    const P = (i) => (i < V.length ? [V[i].x, V[i].y] : [extra[(i - V.length) * 2], extra[(i - V.length) * 2 + 1]]);
+    const triArea = (t) => { let A = 0; for (let k = 0; k < t.length; k += 3) { const [ax, ay] = P(t[k]), [bx, by] = P(t[k + 1]), [cx, cy] = P(t[k + 2]); A += Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2; } return A; };
+    let used = 0;
+    for (let sct = 0; sct < SE.length; sct++) {
+      const o = outline[sct]; if (!o.ok || !o.tris.length) continue;
+      const ab = triArea(bySec[sct]), ao = triArea(o.tris);
+      if (Math.abs(ao - o.area) > 1 + o.area * 1e-4) continue; // earcut dropped something
+      if (ab > 0 && Math.abs(ao - ab) > 64 + ab * 0.02) continue; // disagrees with the BSP
+      bySec[sct] = o.tris; used++;
+    }
+    info2.outlineSectors = used;
   }
   return finish(bySec);
   function finish(bySec) {
@@ -312,7 +330,7 @@ export function convertMap(name, wadBuf, texIndex) {
   bySec.forEach((t, i) => { triStart[i] = tc; tc += t.length; }); triStart[SE.length] = tc;
   const tris = new Uint32Array(tc); { let o = 0; for (const t of bySec) { tris.set(t, o); o += t.length; } }
 
-  const info = { name, format: udmf ? 'udmf' : 'hexen', vertices: V.length, lines: LN.length, sides: SD.length, sectors: SE.length, things: TH.length, triangles: tc / 3, orphanPolys: bad };
+  const info = { name, format: udmf ? 'udmf' : 'hexen', vertices: V.length, lines: LN.length, sides: SD.length, sectors: SE.length, things: TH.length, triangles: tc / 3, orphanPolys: bad, ...(typeof info2 === 'object' ? info2 : {}) };
   return {
     info,
     arrays: { verts, flatVerts: new Float32Array(extra), lineI, lineAlpha, sideI, sideF, secI, secF, thI, thF, triStart, tris, acs: new Uint8Array(L.BEHAVIOR || []) },
@@ -323,7 +341,7 @@ export function convertMap(name, wadBuf, texIndex) {
 
 // No nodes at all: trace each sector's boundary loops from its sidedefs and
 // triangulate outer loops with their holes.
-function outlineTris(V, LN, nsec, sideSector) {
+function outlineTris(V, LN, nsec, sideSector, detail = false) {
   const edges = Array.from({ length: nsec }, () => []);
   for (const l of LN) {
     if (l.sidefront >= 0) edges[sideSector[l.sidefront]].push([l.v1, l.v2]);
@@ -333,14 +351,14 @@ function outlineTris(V, LN, nsec, sideSector) {
   for (let s = 0; s < nsec; s++) {
     const E = edges[s].filter(([a, b]) => a !== b);
     const from = new Map(); E.forEach((e, i) => { if (!from.has(e[0])) from.set(e[0], []); from.get(e[0]).push(i); });
-    const used = new Uint8Array(E.length); const loops = [];
+    const used = new Uint8Array(E.length); const loops = []; let ok = true;
     for (let i = 0; i < E.length; i++) {
       if (used[i]) continue;
       const loop = []; let cur = i;
       while (cur >= 0 && !used[cur]) {
         used[cur] = 1; loop.push(E[cur][0]);
         const [a, b] = E[cur]; const cands = (from.get(b) || []).filter((k) => !used[k]);
-        if (!cands.length) { cur = -1; break; }
+        if (!cands.length) { if (b !== loop[0]) ok = false; cur = -1; break; }
         const dx = V[b].x - V[a].x, dy = V[b].y - V[a].y; let best = -1, bestAng = Infinity;
         for (const k of cands) { const ex = V[E[k][1]].x - V[b].x, ey = V[E[k][1]].y - V[b].y; const ang = Math.atan2(dx * ey - dy * ex, dx * ex + dy * ey); if (ang < bestAng) { bestAng = ang; best = k; } }
         cur = best;
@@ -353,14 +371,16 @@ function outlineTris(V, LN, nsec, sideSector) {
     const outers = loops.filter((lp) => area(lp) < 0).map((lp) => ({ lp, holes: [] }));
     for (const lp of loops.filter((lp) => area(lp) > 0)) {
       const o = outers.filter((o) => inside(V[lp[0]], o.lp)).sort((a, b) => Math.abs(area(a.lp)) - Math.abs(area(b.lp)))[0];
-      if (o) o.holes.push(lp);
+      if (o) o.holes.push(lp); else ok = false;
     }
+    let total = 0; for (const { lp, holes } of outers) { total += Math.abs(area(lp)); for (const h of holes) total -= Math.abs(area(h)); }
     for (const { lp, holes } of outers) {
       const ids = [...lp]; const coords = []; const holeIdx = [];
       for (const h of holes) { holeIdx.push(ids.length); ids.push(...h); }
       for (const v of ids) coords.push(V[v].x, V[v].y);
       for (const t of earcut(coords, holeIdx)) out[s].push(ids[t]);
     }
+    if (detail) out[s] = { tris: out[s], ok, area: total };
   }
   return out;
 }

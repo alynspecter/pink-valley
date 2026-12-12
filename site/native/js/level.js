@@ -9,7 +9,7 @@ import { LF, SDF, SECF } from './mapdata.js';
 
 export const VSTRIDE = 32; // bytes per vertex
 export const PASS = { OPAQUE: 0, MASKED: 1, SKY: 2, TRANS: 3 };
-const VFLAG = { FULLBRIGHT: 1, ABSLIGHT: 2, FAKE_H: 4, FAKE_V: 8 };
+const VFLAG = { FULLBRIGHT: 1, ABSLIGHT: 2, FAKE_H: 4, FAKE_V: 8, FROM_ABOVE: 16, FROM_BELOW: 32 };
 const WALL_HORIZ_LIGHT = -8, WALL_VERT_LIGHT = 8;
 
 export class Level {
@@ -243,7 +243,9 @@ export class Level {
     const rot = (m.secF[F + (ceil ? 15 : 14)] * Math.PI) / 180, cr = Math.cos(rot), sr = Math.sin(rot);
     const I = src * 14, lightSec = s.kind === 'ffplane' ? (ceil ? s.sec : src) : src;
     let rel = m.secI[I + (ceil ? 9 : 8)], flags = 0;
-    if (s.kind === 'ffplane') rel = 0;
+    // GZDoom draws a 3D floor's top only when the eye is above it and its bottom
+    // only from below; with no culling here, the shader drops the wrong side.
+    if (s.kind === 'ffplane') { rel = 0; flags |= ceil ? VFLAG.FROM_ABOVE : VFLAG.FROM_BELOW; }
     else if (m.secI[I + 10] & (ceil ? SECF.lightceilingabsolute : SECF.lightfloorabsolute)) flags |= VFLAG.ABSLIGHT;
     const W = t ? t.w : 64, H = t ? t.h : 64;
     const scroll = m.sides + src * 2 + (ceil ? 1 : 0);

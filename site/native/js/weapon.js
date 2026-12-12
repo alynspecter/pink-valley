@@ -116,20 +116,21 @@ export class Weapons {
   // ---- action hooks (called from actions.js with the psprite as context) ----
   weaponReady(flags = 0) {
     const w = this.weapon; if (!w) return;
-    if (this.pending) { const id = w.label('deselect'); if (id >= 0) { this.psp.setState(id); return; } }
+    // WRF_NOBOB 1, WRF_NOSWITCH 2, WRF_NOPRIMARY 4, WRF_NOSECONDARY 8 (constants.zs)
+    if (this.pending && !(flags & 2)) { const id = w.label('deselect'); if (id >= 0) { this.psp.setState(id); return; } }
     this.ready = 1;
     // DoReadyWeaponToFire: primary wins over alt; NOAUTOFIRE needs a fresh press
-    if (!(flags & 1) && this.fire) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(false, null); return; } }
-    else if (!(flags & 2) && this.alt) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(true, null); return; } }
+    if (!(flags & 4) && this.fire) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(false, null); return; } }
+    else if (!(flags & 8) && this.alt) { if (!this.held || !w.flags['weapon.noautofire']) { this.held = true; this.fireWeapon(true, null); return; } }
     else this.held = false;
-    this.bobbing = !(flags & 8); // WF_WEAPONBOBBING
+    this.bobbing = !(flags & 1); // WF_WEAPONBOBBING unless WRF_NOBOB
   }
   // PlayerPawn.FireWeapon / FireWeaponAlt
   fireWeapon(alt, state) {
     const w = this.weapon; if (!w) return;
     if (!this.checkAmmo(alt ? 1 : 0, true)) return;
     this.altFire = alt;
-    if (!w.flags['weapon.noalert']) { this.world.noiseTic = this.world.tic; }
+    if (!w.flags['weapon.noalert']) this.world.noiseAlert?.(this.p.mo, this.p.mo); // P_NoiseAlert
     let id = state ?? -1;
     if (id < 0) { // GetAtkState / GetAltAtkState: Hold on refire
       if (this.refire) id = w.label(alt ? 'althold' : 'hold');

@@ -12,9 +12,10 @@
   "sides": 31697,
   "sectors": 3770,
   "things": 3902,
-  "triangles": 23374,
+  "triangles": 23967,
   "orphanPolys": 0,
-  "bytes": 584560
+  "outlineSectors": 3660,
+  "bytes": 557432
  },
  {
   "lump": "MONONO",
@@ -109,9 +110,10 @@
   "sides": 32046,
   "sectors": 3817,
   "things": 3852,
-  "triangles": 23919,
+  "triangles": 24274,
   "orphanPolys": 0,
-  "bytes": 591675
+  "outlineSectors": 3709,
+  "bytes": 561365
  },
  {
   "lump": "_a_new_day_",

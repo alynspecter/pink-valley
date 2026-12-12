@@ -69,6 +69,34 @@ W.activateLine = function (actor, l, side, how) {
   if (how === 'use' && ok) this.switchTexture?.(l);
   return ok;
 };
+// P_NoiseAlert: flood the noise through open two-sided lines; a second
+// sound-blocking line stops it. Actors in reached sectors remember the target.
+W.noiseAlert = function (emitter, target, maxdist = 0) {
+  if (!emitter || emitter.sector < 0) return;
+  const L = this.level, m = L.m, n = L.nsec;
+  if (!this._noiseStamp || this._noiseStamp.length !== n) { this._noiseStamp = new Int32Array(n); this._noiseTrav = new Int8Array(n); this._noiseId = 0; }
+  const stamp = this._noiseStamp, trav = this._noiseTrav, id = ++this._noiseId, list = [];
+  const mark = (s, blocks) => { if (stamp[s] === id && trav[s] <= blocks + 1) return; stamp[s] = id; trav[s] = blocks + 1; list.push(s, blocks); };
+  mark(emitter.sector, 0);
+  for (let i = 0; i < list.length; i += 2) {
+    const sec = list[i], blocks = list[i + 1];
+    for (const l of L.secLines[sec]) {
+      const flags = m.lineI[l * 12 + 4]; if (!(flags & LF.twosided)) continue;
+      const f = L.lineFront(l), b = L.lineBack(l); if (b < 0 || f === b) continue;
+      const other = f === sec ? b : f;
+      const v1 = m.lineI[l * 12], v2 = m.lineI[l * 12 + 1], x1 = m.verts[v1 * 2], y1 = m.verts[v1 * 2 + 1], x2 = m.verts[v2 * 2], y2 = m.verts[v2 * 2 + 1];
+      const closed = (sf, sc) => sf(x1, y1) >= sc(x1, y1) && sf(x2, y2) >= sc(x2, y2);
+      const Fs = (x, y) => L.floorZ(sec, x, y), Cs = (x, y) => L.ceilZ(sec, x, y), Fo = (x, y) => L.floorZ(other, x, y), Co = (x, y) => L.ceilZ(other, x, y);
+      if (closed(Fs, Co) || closed(Fo, Cs) || closed(Fo, Co)) continue; // closed door
+      if (flags & LF.blocksound) { if (!blocks) mark(other, 1); } else mark(other, blocks);
+    }
+  }
+  for (const a of this.actors) {
+    if (!a.alive || a === target || a.sector < 0 || stamp[a.sector] !== id) continue;
+    if (maxdist && Math.hypot(a.x - emitter.x, a.y - emitter.y) > maxdist) continue;
+    a.lastHeard = target;
+  }
+};
 W.crossLine = function (actor, l, side) { this.activateLine(actor, l, side, 'cross'); };
 
 // ---- inventory ----
