@@ -5,7 +5,7 @@
 //   pvShowDiff(a, b)           differing pixels in red over a grey copy of a
 //   await pvCompare(a, b)      grabs with two settings, e.g.
 //                              pvCompare(() => PVDraw.debug.drawAll = false, () => PVDraw.debug.drawAll = true)
-//   await pvSweep(spots, a, b) pvCompare at each [x, y, angle] (uses boot.js's "pvpos" event)
+//   await pvSweep(spots, a, b) pvCompare at each [x, y, angle, pitch] (uses boot.js's "pvpos" event)
 //   await pvSpot(map, x, y, a) loads the map (map null: stays), stands there paused, compares
 //                              the fast renderer with GZDoom's (pv_fast 1 / 0) with the render
 //                              clock held (pv_freezetime). opts.gles: portals unclipped as in
@@ -15,6 +15,11 @@
 //   await pvCapture(cmds)      console output of commands
 //   await pvSetPaused(on)      pauses or unpauses the game
 //   pvx(cmd)                   runs a console command
+//   await pvHitch(seconds)     frame pacing: main-loop frames a second, the longest frame,
+//                              and how regularly the page gets display refreshes (gaps
+//                              over 30 ms are stalls the player sees)
+//   pvGpuLoad(n)               adds a heavy shader pass of n steps after every frame (the
+//                              image is unchanged): a stand-in for a slow GPU; 0 removes it
 'use strict';
 
 (function () {
@@ -86,13 +91,14 @@
 
   window.pvSweep = async (spots, setA, setB) => {
     const out = [];
-    for (const [x, y, ang] of spots) {
+    for (const [x, y, ang, pitch = 0] of spots) {
+      pvx(`netevent pvpitch ${pitch}`);
       pvx(`netevent pvpos ${x} ${y} ${ang}`);
       await wait(400);
       pvx('pause'); await wait(100);
       const r = await pvCompare(setA, setB);
       pvx('pause'); await wait(50);
-      out.push(`${x},${y},${ang}: ${r.ab}${r.noise === 'identical' ? '' : ` (noise: ${r.noise})`}`);
+      out.push(`${x},${y},${ang},${pitch}: ${r.ab}${r.noise === 'identical' ? '' : ` (noise: ${r.noise})`}`);
       if (r.ab !== 'identical') window.pvLastDiff = window.pvLast;
     }
     return out;
@@ -133,6 +139,75 @@
     }
   };
   // the last comparison side by side, a region scaled up (click to close)
+  // main-loop hooks for pvHitch, installed once (other code may wrap them later)
+  let hitch = null;
+  window.pvHitch = async (seconds = 10) => {
+    if (!hitch) {
+      hitch = { rec: null, at: null, s0: -1 };
+      const pre = Module.preMainLoop, post = Module.postMainLoop;
+      Module.preMainLoop = function () {
+        hitch.s0 = performance.now();
+        const r = pre ? pre.apply(this, arguments) : undefined;
+        if (r === false) hitch.s0 = -1;   // a skipped turn of the loop
+        return r;
+      };
+      Module.postMainLoop = function () {
+        if (hitch.rec && hitch.s0 >= 0) { hitch.rec.push(performance.now() - hitch.s0); hitch.at.push(hitch.s0); }
+        if (post) post.apply(this, arguments);
+      };
+    }
+    const rec = hitch.rec = [], at = hitch.at = [];
+    const t0 = performance.now();
+    const rafs = [];
+    let on = true;
+    const tick = (t) => { rafs.push(t); if (on) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    await wait(seconds * 1000);
+    on = false;
+    hitch.rec = null;
+    let gap = 0, gaps = 0;
+    for (let i = 1; i < rafs.length; i++) { const g = rafs[i] - rafs[i - 1]; gap = Math.max(gap, g); if (g > 30) gaps++; }
+    const sorted = [...rec].sort((a, b) => a - b), q = (f) => +(sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))] || 0).toFixed(2);
+    const median = q(0.5);
+    return {
+      loopFps: +(rec.length / seconds).toFixed(0), medianFrameMs: median, p95FrameMs: q(0.95), p99FrameMs: q(0.99),
+      worstFrameMs: +Math.max(0, ...rec).toFixed(1), framesOver25ms: rec.filter((d) => d > 25).length,
+      refreshesPerSec: +(rafs.length / seconds).toFixed(0), worstRefreshGapMs: +gap.toFixed(1), refreshGapsOver30ms: gaps,
+      // frames over twice the median: [ms since the start, ms]
+      spikes: rec.map((d, i) => [Math.round(at[i] - t0), +d.toFixed(1)]).filter(([, d]) => d > 2 * median).slice(0, 40),
+    };
+  };
+
+  let gpuLoad = null;
+  window.pvGpuLoad = (n) => {
+    const gl = Module.canvas.getContext('webgl2');
+    if (!gpuLoad) {
+      const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); return o; };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){ gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }'));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; uniform int n; out vec4 o;\n' +
+        'void main(){ float a = 0.0; for (int i = 0; i < n; i++) a = fract(sin(dot(gl_FragCoord.xy + a, vec2(12.9898, 78.233))) * 43758.5453); o = vec4(a); }'));
+      gl.linkProgram(prog);
+      gpuLoad = { n: 0, prog, un: gl.getUniformLocation(prog, 'n'), vao: gl.createVertexArray() };
+      const post = Module.postMainLoop;
+      Module.postMainLoop = function () {
+        if (post) post.apply(this, arguments);
+        if (!gpuLoad.n) return;
+        // blend (ZERO, ONE): the shader runs, the image stays; only local GL queries
+        const caps = [gl.BLEND, gl.DEPTH_TEST, gl.CULL_FACE, gl.SCISSOR_TEST, gl.STENCIL_TEST].map((c) => [c, gl.isEnabled(c)]);
+        const p = gl.getParameter(gl.CURRENT_PROGRAM), va = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+        const bf = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((q) => gl.getParameter(q));
+        gl.useProgram(gpuLoad.prog); gl.uniform1i(gpuLoad.un, gpuLoad.n); gl.bindVertexArray(gpuLoad.vao);
+        for (const [c] of caps) gl.disable(c);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ZERO, gl.ONE);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.useProgram(p); gl.bindVertexArray(va); gl.blendFuncSeparate(bf[0], bf[1], bf[2], bf[3]);
+        for (const [c, on] of caps) if (on) gl.enable(c); else gl.disable(c);
+      };
+    }
+    gpuLoad.n = n | 0;
+  };
+
   window.pvShowPair = (x0, y0, wd, ht, s = 2) => {
     const { a, b } = window.pvLast;
     const crop = (img) => {

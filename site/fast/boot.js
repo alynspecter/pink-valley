@@ -2,8 +2,9 @@
 //
 //   fast.html?map=A_NEW_DAY&pos=-5985,6460,0&hold=200&pv=1
 //
-// pos=x,y,angle keeps the player at that spot for `hold` tics (for benchmarks;
-// the console command "netevent pvpos x y angle" moves it later);
+// pos=x,y,angle[,pitch] keeps the player at that spot for `hold` tics (for
+// benchmarks; the console command "netevent pvpos x y angle" moves it later,
+// "netevent pvpitch degrees" sets the pitch it holds, positive looks down);
 // pv=0 starts with GZDoom's own renderer (same build) for comparison.
 // window.pvBench(seconds) measures frame rate and CPU time per frame.
 // timer=1 runs frames from a timer instead of requestAnimationFrame, for
@@ -46,12 +47,14 @@
 
   // console "netevent pvpos x y angle" moves the held spot (and holds from then on,
   // until "netevent pvfree")
-  function benchPk3(x, y, ang, hold) {
+  function benchPk3(x, y, ang, pitch, hold) {
     const zs = `version "4.0"
 class PVBench : EventHandler {
-  int hx, hy, ha; bool moved;
+  int hx, hy, ha, hp; bool moved;
+  override void OnRegister() { hp = ${pitch}; }
   override void NetworkProcess(ConsoleEvent e) {
     if (e.Name == "pvpos") { hx = e.Args[0]; hy = e.Args[1]; ha = e.Args[2]; moved = true; }
+    if (e.Name == "pvpitch") hp = e.Args[0];
     if (e.Name == "pvfree") moved = false;   // stop holding the player there (walk, use)
     // "netevent pvspecial:special:arg1:...:arg5" runs a line special (doors, lifts, lights...)
     if (e.Name.Left(10) == "pvspecial:") {
@@ -81,7 +84,7 @@ class PVBench : EventHandler {
       p.SetZ(p.floorz);
       p.Vel = (0, 0, 0);
       p.A_SetAngle(moved ? ha : ${ang}, SPF_INTERPOLATE);
-      p.A_SetPitch(0, SPF_INTERPOLATE);
+      p.A_SetPitch(hp, SPF_INTERPOLATE);
     }
   }
 }
@@ -143,8 +146,8 @@ class PVBench : EventHandler {
     }
     // always loaded: "netevent pvpos" and "netevent pvactors" work without pos= too
     const pos = q.get('pos');
-    const [x, y, a] = pos ? pos.split(',').map(Number) : [0, 0, 0];
-    FS.writeFile('/pvbench.pk3', benchPk3(x, y, a || 0, pos ? +(q.get('hold') || 100000) : -1));
+    const [x, y, a, pt] = pos ? pos.split(',').map(Number) : [0, 0, 0, 0];
+    FS.writeFile('/pvbench.pk3', benchPk3(x, y, a || 0, pt || 0, pos ? +(q.get('hold') || 100000) : -1));
     args.push('/pvbench.pk3');
     const cfgDir = '/home/web_user/.config/gzdoom';
     let cur = ''; for (const part of cfgDir.split('/')) { if (!part) continue; cur += '/' + part; try { FS.mkdir(cur); } catch (e) { /* exists */ } }

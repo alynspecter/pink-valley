@@ -40,6 +40,7 @@
 #include "doomstat.h"
 #include "r_state.h"
 #include "r_data/sprites.h"
+#include "r_data/models.h"
 #include "g_levellocals.h"
 #include "actorinlines.h"
 #include "texturemanager.h"
@@ -80,6 +81,7 @@ EXTERN_CVAR(Bool, r_particles)
 EXTERN_CVAR(Bool, gl_portals)
 EXTERN_CVAR(Bool, gl_render_things)
 EXTERN_CVAR(Bool, gl_render_flats)
+EXTERN_CVAR(Bool, gl_seamless)
 EXTERN_CVAR(Bool, gl_light_sprites)
 EXTERN_CVAR(Bool, gl_light_particles)
 
@@ -384,16 +386,21 @@ static void WallToPieces(HWWall& w, int pass, PieceSet& out, FLevelLocals* Level
 {
 	if (pass != PASS_SKY && (!w.texture || !w.texture->isValid() || w.texture->isHardwareCanvas())) return;
 	if (pass == PASS_TRANS && w.RenderStyle == STYLE_Add) pass = PASS_ADD;
-	FFlatVertex fv[4];
-	FFlatVertex* p = fv;
-	w.CreateVertices(p, false);
+	// HWWall::MakeVertices: with gl_seamless, a vertex wherever another wall's edge meets
+	// this one's (no cracks there); drawn as a triangle fan
+	const bool split = gl_seamless && w.seg != nullptr && w.seg->sidedef != nullptr &&
+		!(w.seg->sidedef->Flags & WALLF_POLYOBJ) && !(w.flags & HWWall::HWF_NOSPLIT);
+	static TArray<FFlatVertex> fvs;
+	fvs.Resize(split ? std::max(4, w.CountVertices()) : 4);
+	FFlatVertex* p = fvs.Data();
+	const int nv = w.CreateVertices(p, split);
+	const FFlatVertex* fv = fvs.Data();
 	auto geom = [&](NewPiece& np)
 	{
-		for (int k = 0; k < 4; k++) out.v.push_back({ fv[k].x, fv[k].z, fv[k].y, fv[k].u, fv[k].v, 0.f });
-		np.nv = 4;
-		static const uint32_t t[6] = { 0, 1, 2, 0, 2, 3 };
-		out.i.insert(out.i.end(), t, t + 6);
-		np.ni = 6;
+		for (int k = 0; k < nv; k++) out.v.push_back({ fv[k].x, fv[k].z, fv[k].y, fv[k].u, fv[k].v, 0.f });
+		np.nv = nv;
+		for (int k = 1; k + 1 < nv; k++) { out.i.push_back(0); out.i.push_back(k); out.i.push_back(k + 1); }
+		np.ni = 3 * (nv - 2);
 	};
 	if (pass == PASS_SKY)
 	{
@@ -925,12 +932,357 @@ static void HideStatic(int owner)
 	}
 }
 
+//==========================================================================
+//
+// Occlusion culling: what the main view's walk needs to know about the level
+//
+// GZDoom's walk reaches every subsector its angular clipper does not block,
+// and only one-sided and closed walls block it. In a town of raised-floor
+// houses it reaches nearly the whole map and processes every sprite there,
+// though the houses hide most of it. The walk below leaves out the parts of
+// the BSP tree whose geometry is hidden behind walls already drawn in this
+// frame, and the sprites hidden the same way (see "Occlusion culling" in the
+// walk section). Needed per side: the walls it draws opaque (GZDoom's upper,
+// lower and one-sided walls, which never let anything through whatever their
+// texture) and the height range of all it draws; per subsector and per node:
+// a box with the height ranges of the walls, floors and ceilings drawn in it.
+//
+//==========================================================================
+
+CVAR(Bool, pv_cull, true, 0)
+
+struct OccQuad { float x1, y1, x2, y2, zt1, zt2, zb1, zb2; uint8_t grounded; };	// grounded: its bottom is the front floor
+static constexpr int OCCQ = 3;
+struct SideOcc
+{
+	float zlo = 1.f, zhi = -1.f;	// heights of everything it draws (empty when zlo > zhi)
+	uint8_t nq = 0;
+	uint8_t fog = 0;			// fog boundary (GZDoom's own, between the planes)
+	uint8_t lower = 0;			// has a lower or one-sided wall
+	OccQuad q[OCCQ];
+};
+struct CullBox
+{
+	float x1, y1, x2, y2;
+	float wlo, whi, flo, fhi, clo, chi;	// heights of its walls, floors and ceilings (empty when lo > hi)
+	uint8_t inf;		// never hidden: polyobjects, 3D floors, fog boundaries, hacked areas
+	uint8_t hole;		// a floor not drawn opaque: the view can go below the floors there
+};
+
+struct CullData
+{
+	FLevelLocals* level = nullptr;
+	bool enabled = false;				// nothing in the level the culled walk does not model
+	std::vector<SideOcc> side;
+	std::vector<CullBox> leaf, node;	// per subsector, per node
+	CullBox empty;
+	std::vector<uint8_t> segHole;		// per seg: a step up without a lower wall, a one-sided seg without its wall
+	std::vector<uint8_t> leafInf;		// per subsector: in an area HWDrawInfo::HandleHackedSubsectors walks through
+	std::vector<uint8_t> leafDirty;
+	std::vector<int> dirtyLeaves;
+	int infLeaves = 0, holeLeaves = 0, hackLeaves = 0, occSides = 0;
+	bool sectorsChanged = false;
+};
+static CullData C;
+static constexpr float CULL_BIG = 1e7f;
+
+static inline void CullGrow(float& lo, float& hi, float z) { if (z < lo) lo = z; if (z > hi) hi = z; }
+
+// the walls of one side (after BuildOwner)
+static void CollectSideOcc(int s, HWMeshHelper& mh, const PieceSet& ps)
+{
+	if (s < 0 || (size_t)s >= C.side.size()) return;
+	SideOcc& o = C.side[s];
+	o.nq = 0; o.fog = ps.fog; o.lower = 0;
+	o.zlo = CULL_BIG; o.zhi = -CULL_BIG;
+	for (auto& v : ps.v) CullGrow(o.zlo, o.zhi, v.z);
+	// mirrors and line portals (GZDoom's portal code) and fog boundaries (GZDoom's
+	// translucent pass): not pieces
+	for (auto& w : mh.portals)
+		for (int k = 0; k < 2; k++) { CullGrow(o.zlo, o.zhi, w.ztop[k]); CullGrow(o.zlo, o.zhi, w.zbottom[k]); }
+	for (auto& w : mh.translucent)
+		for (int k = 0; k < 2; k++) { CullGrow(o.zlo, o.zhi, w.ztop[k]); CullGrow(o.zlo, o.zhi, w.zbottom[k]); }
+	OccQuad top[OCCQ];
+	int ntop = 0;
+	for (auto& w : mh.list)
+	{
+		// HWWall::PutWall: upper, lower and one-sided walls go to the solid list (no alpha test)
+		if (HWWall::passflag[w.type] != 1) continue;
+		if (!w.texture || !w.texture->isValid() || w.texture->isHardwareCanvas()) continue;	// WallToPieces makes nothing
+		OccQuad q{ w.glseg.x1, w.glseg.y1, w.glseg.x2, w.glseg.y2, w.ztop[0], w.ztop[1], w.zbottom[0], w.zbottom[1], uint8_t(w.type != RENDERWALL_TOP) };
+		if (q.grounded)
+		{
+			o.lower = 1;
+			if (o.nq < OCCQ) o.q[o.nq++] = q;
+		}
+		else if (ntop < OCCQ) top[ntop++] = q;
+	}
+	// an upper wall that continues a lower one (a closed door) makes one wall with it
+	for (int t = 0; t < ntop; t++)
+	{
+		bool merged = false;
+		for (int g = 0; g < o.nq && !merged; g++)
+		{
+			OccQuad& q = o.q[g];
+			if (q.x1 == top[t].x1 && q.y1 == top[t].y1 && q.x2 == top[t].x2 && q.y2 == top[t].y2 &&
+				top[t].zb1 <= q.zt1 && top[t].zb2 <= q.zt2)
+			{
+				q.zt1 = std::max(q.zt1, top[t].zt1);
+				q.zt2 = std::max(q.zt2, top[t].zt2);
+				merged = true;
+			}
+		}
+		if (!merged && o.nq < OCCQ) o.q[o.nq++] = top[t];
+	}
+}
+
+// does FlatPieces make an opaque piece for this plane
+static bool CullPlane(sector_t* sec, int h, bool& opaque)
+{
+	opaque = false;
+	if (sec->GetTexture(h) == skyflatnum) return false;
+	float alpha = 1.0f - (float)sec->GetReflect(h);
+	if (alpha == 0.f) return false;
+	auto tex = TexMan.GetGameTexture(sec->GetTexture(h), true);
+	if (!tex || !tex->isValid()) return false;
+	opaque = !(alpha < 1.f - FLT_EPSILON);	// FlatToPiece: PASS_OPAQUE (additive needs alpha < 1)
+	return true;
+}
+
+static void ComputeLeaf(int i)
+{
+	auto Level = C.level;
+	subsector_t& sub = Level->subsectors[i];
+	CullBox& b = C.leaf[i];
+	b.x1 = b.y1 = b.wlo = b.flo = b.clo = CULL_BIG;
+	b.x2 = b.y2 = b.whi = b.fhi = b.chi = -CULL_BIG;
+	b.inf = C.leafInf[i];
+	b.hole = 0;
+	sector_t* sec = sub.render_sector;
+	if (sec == nullptr || sub.sector == nullptr || sub.numlines == 0) { b.inf = 1; b.hole = 1; return; }
+	if (sub.polys != nullptr) b.inf = b.hole = 1;
+	const bool xfloors = sec->e->XFloor.ffloors.Size() > 0 || sub.sector->e->XFloor.ffloors.Size() > 0;
+	if (xfloors) b.hole = 1;
+	bool fop, cop;
+	const bool fd = CullPlane(sec, sector_t::floor, fop), cd = CullPlane(sec, sector_t::ceiling, cop);
+	if (!fop) b.hole = 1;
+	seg_t* seg = sub.firstline;
+	for (uint32_t n = 0; n < sub.numlines; n++, seg++)
+	{
+		const DVector2 p = seg->v1->fPos();
+		CullGrow(b.x1, b.x2, (float)p.X);
+		CullGrow(b.y1, b.y2, (float)p.Y);
+		if (fd) { float z = (float)sec->floorplane.ZatPoint(p); CullGrow(b.flo, b.fhi, z); }
+		if (cd) { float z = (float)sec->ceilingplane.ZatPoint(p); CullGrow(b.clo, b.chi, z); }
+		// 3D floor planes, as walls (seen from either side)
+		if (xfloors)
+			for (sector_t* xs : { sec, sub.sector })
+				for (auto ff : xs->e->XFloor.ffloors)
+				{
+					if (!(ff->flags & FF_EXISTS)) continue;
+					if (ff->top.plane) CullGrow(b.wlo, b.whi, (float)ff->top.plane->ZatPoint(p));
+					if (ff->bottom.plane) CullGrow(b.wlo, b.whi, (float)ff->bottom.plane->ZatPoint(p));
+				}
+		const int si = int(seg - &Level->segs[0]);
+		C.segHole[si] = 0;
+		side_t* side = seg->sidedef;
+		if (side == nullptr || (side->Flags & WALLF_POLYOBJ)) continue;
+		const SideOcc& o = C.side[side->Index()];
+		if (o.zlo <= o.zhi) { CullGrow(b.wlo, b.whi, o.zlo); CullGrow(b.wlo, b.whi, o.zhi); }
+		sector_t* front = seg->frontsector;
+		sector_t* back = seg->backsector;
+		if (front == nullptr) continue;
+		if (back == nullptr) { if (!o.lower) C.segHole[si] = 1; continue; }
+		if (back->sectornum == front->sectornum) continue;
+		const DVector2 a = seg->v1->fPos(), c = seg->v2->fPos();
+		// a missing texture: GZDoom's render hacks fill the gap with a plane of either sector
+		if (MissingTexture(seg))
+			for (sector_t* s : { front, back })
+				for (const DVector2* v : { &a, &c })
+				{
+					CullGrow(b.wlo, b.whi, (float)s->floorplane.ZatPoint(*v));
+					CullGrow(b.wlo, b.whi, (float)s->ceilingplane.ZatPoint(*v));
+				}
+		if (!o.lower && (back->floorplane.ZatPoint(a) > front->floorplane.ZatPoint(a) || back->floorplane.ZatPoint(c) > front->floorplane.ZatPoint(c)))
+			C.segHole[si] = 1;
+	}
+}
+
+static void CullDirtyLeaf(int i)
+{
+	if (i < 0 || (size_t)i >= C.leafDirty.size() || C.leafDirty[i]) return;
+	C.leafDirty[i] = 1;
+	C.dirtyLeaves.push_back(i);
+}
+
+// HWDrawInfo::CheckAnchorFloor / CheckAnchorCeiling
+static bool CullAnchor(subsector_t* sub, int h)
+{
+	if (sub->hacked == 3) return true;
+	if (sub->flags & SSECF_DEGENERATE) return false;
+	for (uint32_t j = 0; j < sub->numlines; j++)
+	{
+		seg_t* seg = sub->firstline + j;
+		if (!seg->PartnerSeg) return true;
+		subsector_t* backsub = seg->PartnerSeg->Subsector;
+		if (!(backsub->flags & SSECF_DEGENERATE) && seg->linedef && sub->render_sector != backsub->render_sector && sub->sector != backsub->sector)
+		{
+			sector_t* x = sub->render_sector;
+			sector_t* y = backsub->render_sector;
+			if (x->GetTexture(h) == y->GetTexture(h) && x->GetPlaneTexZ(h) == y->GetPlaneTexZ(h) &&
+				(h == sector_t::floor ? x->GetFloorLight() == y->GetFloorLight() : x->GetCeilingLight() == y->GetCeilingLight()))
+				continue;
+			return true;
+		}
+	}
+	return false;
+}
+
+// a node's box covers its subsectors that can be hidden (the others are
+// tested on their own: never hidden)
+static const CullBox& CullAggregate(void* node)
+{
+	if ((size_t)node & 1)
+	{
+		const CullBox& l = C.leaf[((subsector_t*)((uint8_t*)node - 1))->Index()];
+		return l.inf ? C.empty : l;
+	}
+	node_t* bsp = (node_t*)node;
+	CullBox& b = C.node[bsp->Index()];
+	const CullBox& l = CullAggregate(bsp->children[0]);
+	const CullBox& r = CullAggregate(bsp->children[1]);
+	b.x1 = std::min(l.x1, r.x1); b.y1 = std::min(l.y1, r.y1); b.x2 = std::max(l.x2, r.x2); b.y2 = std::max(l.y2, r.y2);
+	b.wlo = std::min(l.wlo, r.wlo); b.whi = std::max(l.whi, r.whi);
+	b.flo = std::min(l.flo, r.flo); b.fhi = std::max(l.fhi, r.fhi);
+	b.clo = std::min(l.clo, r.clo); b.chi = std::max(l.chi, r.chi);
+	b.inf = 0;
+	b.hole = l.hole | r.hole;
+	return b;
+}
+
+// HWDrawInfo::HandleHackedSubsectors walks from a hacked subsector to its
+// neighbors as long as they are not anchors, and what it draws depends on
+// which of them the walk processed: those areas are never hidden. Anchors
+// depend on the sectors' planes, so this is redone when they change.
+static bool CullFlood()
+{
+	auto Level = C.level;
+	const unsigned nsub = Level->subsectors.Size();
+	std::vector<uint8_t> inf(nsub, 0);
+	std::vector<int> queue;
+	int hacked = 0;
+	for (unsigned i = 0; i < nsub; i++)
+	{
+		subsector_t& sub = Level->subsectors[i];
+		if (!(sub.hacked & 1)) continue;
+		hacked++;
+		if (inf[i]) continue;
+		inf[i] = 1;
+		queue.assign(1, (int)i);
+		while (!queue.empty())
+		{
+			subsector_t* s = &Level->subsectors[queue.back()];
+			queue.pop_back();
+			for (uint32_t j = 0; j < s->numlines; j++)
+			{
+				seg_t* seg = s->firstline + j;
+				if (!seg->PartnerSeg || !seg->PartnerSeg->Subsector) continue;
+				subsector_t* n = seg->PartnerSeg->Subsector;
+				const int ni = n->Index();
+				if (inf[ni]) continue;
+				inf[ni] = 1;
+				if (!CullAnchor(n, sector_t::floor) || !CullAnchor(n, sector_t::ceiling)) queue.push_back(ni);
+			}
+		}
+	}
+	C.hackLeaves = hacked;
+	if (inf == C.leafInf) return false;
+	for (unsigned i = 0; i < nsub; i++) if (inf[i] != C.leafInf[i]) CullDirtyLeaf(i);
+	C.leafInf.swap(inf);
+	return true;
+}
+
+static void BuildCull(FLevelLocals* Level)
+{
+	// (C.side was filled while the sides were built)
+	C.level = Level;
+	C.empty.x1 = C.empty.y1 = C.empty.wlo = C.empty.flo = C.empty.clo = CULL_BIG;
+	C.empty.x2 = C.empty.y2 = C.empty.whi = C.empty.fhi = C.empty.chi = -CULL_BIG;
+	C.empty.inf = C.empty.hole = 0;
+	const unsigned nsub = Level->subsectors.Size(), nn = Level->nodes.Size();
+	C.leaf.assign(nsub, CullBox{});
+	C.node.assign(nn, CullBox{});
+	C.segHole.assign(Level->segs.Size(), 0);
+	C.leafInf.assign(nsub, 0);
+	C.leafDirty.assign(nsub, 0);
+	C.dirtyLeaves.clear();
+
+	// what the culled walk does not model: Transfer_Heights (the view area changes
+	// what is drawn), sector portals and skyboxes (floors, ceilings and skies that
+	// show another view). Line portals and mirrors are fine: GZDoom draws a portal
+	// after the opaque walls, through the pixels where it is in front of them, so
+	// a portal hidden behind them shows nothing, and the walk leaves it out.
+	bool ok = nn > 0 && Level->sectorPortals.Size() <= 2;
+	for (auto& sp : Level->sectorPortals) if (sp.mSkybox != nullptr) ok = false;
+	for (auto& sec : Level->sectors)
+		if (sec.GetHeightSec() != nullptr || sec.portals[0] != nullptr || sec.portals[1] != nullptr) ok = false;
+
+	CullFlood();
+	for (int i : C.dirtyLeaves) C.leafDirty[i] = 0;
+	C.dirtyLeaves.clear();
+	for (unsigned i = 0; i < nsub; i++) ComputeLeaf(i);
+	if (nn > 0) CullAggregate(Level->HeadNode());
+	C.enabled = ok;
+	C.infLeaves = C.holeLeaves = C.occSides = 0;
+	for (auto& b : C.leaf) { C.infLeaves += b.inf; C.holeLeaves += b.hole; }
+	for (auto& o : C.side) C.occSides += o.nq > 0;
+	Printf("pv_fast: occlusion culling %s: %d of %d sides block the view; %d subsectors never hidden (%d hacked), %d with floors that do not hide what is below\n",
+		ok ? "on" : "off (sector portals, skyboxes or Transfer_Heights)", C.occSides, (int)C.side.size(), C.infLeaves, C.hackLeaves, C.holeLeaves);
+}
+
+// RefreshOwner: a side's walls or a sector's planes changed
+static void CullOwnerChanged(int owner, HWMeshHelper& mh, const PieceSet& ps)
+{
+	if (C.level == nullptr || C.leaf.empty()) return;
+	auto Level = C.level;
+	if (owner < B.nsides)
+	{
+		CollectSideOcc(owner, mh, ps);
+		side_t& side = Level->sides[owner];
+		for (int k = 0; k < side.numsegs; k++)
+			if (side.segs[k]->Subsector) CullDirtyLeaf(side.segs[k]->Subsector->Index());
+	}
+	else if (owner < B.nsides + B.nsectors)
+	{
+		sector_t& sec = Level->sectors[owner - B.nsides];
+		for (int k = 0; k < sec.subsectorcount; k++) CullDirtyLeaf(sec.subsectors[k]->Index());
+		C.sectorsChanged = true;
+	}
+}
+
+static void CullRefresh()
+{
+	if (C.sectorsChanged && C.hackLeaves > 0) CullFlood();
+	C.sectorsChanged = false;
+	bool changed = false;
+	for (int i : C.dirtyLeaves)
+	{
+		CullBox before = C.leaf[i];
+		ComputeLeaf(i);
+		C.leafDirty[i] = 0;
+		if (memcmp(&before, &C.leaf[i], sizeof(CullBox))) changed = true;
+	}
+	C.dirtyLeaves.clear();
+	if (changed && !C.node.empty()) CullAggregate(C.level->HeadNode());
+}
+
 static PieceSet scratch;
 static HWMeshHelper scratchMesh;
 
 static void RefreshOwner(int owner, HWWallDispatcher& disp)
 {
 	BuildOwner(owner, scratch, scratchMesh, disp);
+	CullOwnerChanged(owner, scratchMesh, scratch);
 	B.transOwner[owner] = HasTranslucent(scratch);	// sides: the walk's lists are rebuilt after this
 	B.skyOwner[owner] = HasSky(scratch);
 	if (owner != B.polyOwner && SameShape(owner, scratch))
@@ -1262,6 +1614,8 @@ static struct PVStats
 {
 	double frames, bsp, emit, sort, update, tic, refresh, owners, dyn, portals;
 	double sprites, checked, walkok, walkchecks, gzwalk, visTris, visOwners, transItems, hackFlats, skyViews, litOwners, litDraws, litSprites, lit, brightSprites;
+	double walk, nodes, subs, secs;
+	double culledTrees, culledSubs, culledThings, occWalls, cullFrames, mergedPlanes;
 } pvs;
 
 //==========================================================================
@@ -1324,6 +1678,82 @@ static void CollectAnims()
 			}
 		}
 	}
+}
+
+//==========================================================================
+//
+// Sprite precache. A sprite is decoded the first time it is drawn, and a big
+// one takes a while: walking into view of many at once stalls that frame
+// (on a slow machine for a large part of a second). When a level is built,
+// the sprites its actors show now get texture ids, so pvdraw.js loads them
+// with the level: every rotation of the current frame and of the frames the
+// current state goes on to (an idle loop), picked as HWSprite::Process picks
+// them. Nearest to the player first, up to pv_precache million texels.
+//
+//==========================================================================
+
+CVAR(Float, pv_precache, 4.f, 0)
+
+static void PrecacheSprites(FLevelLocals* Level)
+{
+	if (pv_precache <= 0) return;
+	double t0 = emscripten_get_now();
+	AActor* pmo = players[consoleplayer].mo;
+	DVector2 eye = pmo ? pmo->Pos().XY() : DVector2(0, 0);
+	struct Cand { double d; AActor* a; };
+	std::vector<Cand> cands;
+	auto it = Level->GetThinkerIterator<AActor>();
+	AActor* a;
+	while ((a = it.Next()) != nullptr)
+	{
+		if (a->player != nullptr) continue;
+		if ((a->sprite == SPR_TNT1 && !a->picnum.isValid()) || (a->renderflags & RF_INVISIBLE) || !a->RenderStyle.IsVisible(a->Alpha)) continue;
+		cands.push_back({ (a->Pos().XY() - eye).LengthSquared(), a });
+	}
+	std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) { return x.d < y.d; });
+	const double budget = double(pv_precache) * 1e6;
+	double used = 0;
+	size_t n0 = texs.size();
+	int actors = 0;
+	for (auto& c : cands)
+	{
+		if (used >= budget) break;
+		a = c.a;
+		actors++;
+		auto add = [&](FGameTexture* tex)
+		{
+			if (!tex || !tex->isValid()) return;
+			uint32_t type = a->renderflags & RF_SPRITETYPEMASK;
+			int flags = (type == RF_FACESPRITE && tex->expandSprites()) ? CTF_Expand : 0;
+			size_t before = texs.size();
+			int id = TexId(tex, a->Translation.index(), true, flags);
+			if (texs.size() > before) used += double(texs[id].w) * texs[id].h;
+		};
+		if (a->picnum.isValid()) { add(TexMan.GetGameTexture(a->picnum, true)); continue; }
+		bool allRot = !(a->renderflags & RF_FLATSPRITE) || (a->flags7 & MF7_SPRITEANGLE);
+		int spr = a->sprite, frame = a->frame;
+		FState* st = a->state;
+		for (int k = 0; k < 16; k++)
+		{
+			if (spr != SPR_TNT1 && (unsigned)spr < sprites.Size() && (unsigned)frame < sprites[spr].numframes &&
+				FindModelFrame(a, spr, frame, !!(a->flags & MF_DROPPED)) == nullptr)
+			{
+				const spriteframe_t* f = &SpriteFrames[sprites[spr].spriteframes + frame];
+				for (int r = 0; r < (allRot ? 16 : 1); r++) if (f->Texture[r].isValid()) add(TexMan.GetGameTexture(f->Texture[r], false));
+			}
+			// the next state, with AActor::SetState's sprite and frame rules
+			if (st == nullptr || st->GetTics() < 0) break;
+			st = st->GetNextState();
+			if (st == nullptr || st == a->state) break;
+			if (st->sprite != SPR_FIXED)
+			{
+				if (!st->GetSameFrame()) frame = st->GetFrame();
+				if (st->sprite != SPR_NOCHANGE) spr = st->sprite;
+			}
+		}
+	}
+	Printf("pv_fast: precaching %d sprites (%.1f million texels) of the %d nearest of %d actors, %.1f ms\n",
+		int(texs.size() - n0), used / 1e6, actors, (int)cands.size(), emscripten_get_now() - t0);
 }
 
 static void UpdateAnims()
@@ -1445,6 +1875,25 @@ static void MarkSubsector(HWDrawInfo* di, subsector_t* sub, sector_t* sector, se
 	}
 }
 
+// A subsector the culling hid: GZDoom still gets the translucent planes of its
+// section (they take part in sorting the translucent sprites, see
+// PV_BspLineHidden), processed where the walk first reaches the section, as
+// GZDoom does. Nothing of it is drawn.
+static void HiddenSubsector(HWDrawInfo* di, subsector_t* sub, sector_t* sector, sector_t* fakesector)
+{
+	if (!gl_render_flats || !(sub->numlines > 2 || (sub->hacked & 1)) || (sector->GetHeightSec() && di->in_area == area_default)) return;
+	if (sector != sub->render_sector)
+	{
+		sector = sub->render_sector;
+		fakesector = nullptr;
+	}
+	if (!B.transOwner[SectorOwner(sector->Index())]) return;
+	uint8_t& srf = di->section_renderflags[di->Level->sections.SectionIndex(sub->section)];
+	if (srf & SSRF_PROCESSED) return;
+	srf |= SSRF_PROCESSED;
+	ProcessFlats(di, sub, fakesector ? fakesector : hw_FakeFlat(sector, di->in_area, false));
+}
+
 // GZDoom's own walk (portal views): its flat processing for a section (hw_bsp.cpp hook)
 void PV_BspFlat(HWDrawInfo* di, subsector_t* sub)
 {
@@ -1512,11 +1961,14 @@ static void BuildLevel(HWDrawInfo* di)
 		HWMeshHelper mh;
 		HWWallDispatcher disp(Level, &mh, B.lm);
 		PieceSet ps;
+		C = CullData();
+		C.side.assign(B.nsides, SideOcc());
 		for (int o = 0; o < B.polyOwner; o++)
 		{
 			B.ownerFirst[o] = (uint32_t)B.pieces.size();
 			bool portal = false;
 			BuildOwner(o, ps, mh, disp, &portal);
+			if (o < B.nsides) CollectSideOcc(o, mh, ps);
 			if (portal) B.portalSides.push_back(o);
 			PlaceStatic(o, ps);
 		}
@@ -1553,8 +2005,10 @@ static void BuildLevel(HWDrawInfo* di)
 
 	CollectAnims();
 	UpdateAnims();
+	PrecacheSprites(Level);
 	BuildTracking(Level);
 	BuildWalk(Level);
+	BuildCull(Level);
 	AssembleDynamic();
 	B.built = 1;
 	Printf("pv_fast: level built in %.1f ms (light mode %d): %d pieces, %d verts, %d tris, %d groups, %d textures, %d animated, %d portal sides, %d dynamic\n",
@@ -1744,6 +2198,7 @@ static void UpdateLevel(HWDrawInfo* di)
 		pvs.owners += T.dirtyList.size();
 		T.dirtyList.clear();
 	}
+	if (!C.dirtyLeaves.empty() || C.sectorsChanged) CullRefresh();
 	double t2 = emscripten_get_now();
 	pvs.refresh += t2 - t1;
 	UpdateLit(di);
@@ -2152,28 +2607,37 @@ static void SetupThingCone(HWDrawInfo* di)
 	auto& vp = di->Viewpoint;
 	angle_t a1 = vp.FrustAngle;
 	TC.all = a1 >= ANGLE_180;
+	TC.px = vp.Pos.X; TC.py = vp.Pos.Y; TC.tf = vp.TicFrac;
 	if (TC.all) return;
 	double yaw = vp.Angles.Yaw.Radians(), a = DAngle::fromBam(a1).Radians();
-	TC.px = vp.Pos.X; TC.py = vp.Pos.Y; TC.tf = vp.TicFrac;
 	TC.e1x = cos(yaw + a); TC.e1y = sin(yaw + a);	// left edge
 	TC.e2x = cos(yaw - a); TC.e2y = sin(yaw - a);	// right edge
 	TC.wide = a1 >= ANGLE_90;
 }
 
+// walk section
+static bool CullingFrame();
+static bool CullThing(AActor* thing, const DVector3& pos, double r, float reach);
+
 bool PV_BspThing(HWDrawInfo* di, AActor* thing)
 {
-	if (TC.all || thing->hasmodel) return true;
+	if (thing->hasmodel) return true;
+	if (TC.all && !CullingFrame()) return true;
 	float reach = thing->picnum.isValid() ? TextureReach(thing->picnum) : SpriteReach(thing->sprite);
 	if (reach < 0.f) return true;
 	double r = std::max(thing->radius, thing->renderradius) + reach * std::max(fabs(thing->Scale.X), fabs(thing->Scale.Y))
 		+ fabs(thing->SpriteOffset.X) + fabs(thing->SpriteOffset.Y)
 		+ fabs(thing->WorldOffset.X) + fabs(thing->WorldOffset.Y) + fabs(thing->WorldOffset.Z) + 32.0;
-	DVector2 p = thing->InterpolatedPosition(TC.tf).XY();
-	double dx = p.X - TC.px, dy = p.Y - TC.py;
-	double d1 = TC.e2x * dy - TC.e2y * dx;	// >= 0: counterclockwise from the right edge
-	double d2 = dx * TC.e1y - dy * TC.e1x;	// >= 0: clockwise from the left edge
-	if (TC.wide) return d1 >= -r || d2 >= -r;	// range of 180 degrees or more: union of the half planes
-	return d1 >= -r && d2 >= -r;
+	DVector3 pos = thing->InterpolatedPosition(TC.tf);
+	if (!TC.all)
+	{
+		double dx = pos.X - TC.px, dy = pos.Y - TC.py;
+		double d1 = TC.e2x * dy - TC.e2y * dx;	// >= 0: counterclockwise from the right edge
+		double d2 = dx * TC.e1y - dy * TC.e1x;	// >= 0: clockwise from the left edge
+		// range of 180 degrees or more: union of the half planes
+		if (TC.wide ? !(d1 >= -r || d2 >= -r) : !(d1 >= -r && d2 >= -r)) return false;
+	}
+	return !CullThing(thing, pos, r, reach);
 }
 
 // Called by HWDrawInfo::AddLine (patched) and WalkLine for each line that
@@ -2197,6 +2661,21 @@ bool PV_BspLine(HWDrawInfo* di, seg_t* seg)
 	// translucent walls: GZDoom's own, sorted with the translucent sprites;
 	// missing textures: GZDoom's render hacks; lit walls: GZDoom's (DrawLit)
 	return side->AttachedDecals != nullptr || B.transOwner[owner] || IsLit(owner) || MissingTexture(seg);
+}
+
+// The same for a side in a part of the main view that is hidden (occlusion
+// culling): nothing of it is drawn. GZDoom still processes a missing texture
+// (the render hacks may fill the gap with planes over visible subsectors) and
+// translucent walls and fog boundaries: it sorts the translucent sprites
+// against them, splitting sprites they cross, so they change the order the
+// visible sprites are drawn in. Hidden, they draw nothing.
+static bool PV_BspLineHidden(seg_t* seg)
+{
+	side_t* side = seg->sidedef;
+	if (side == nullptr) return false;
+	const int owner = (side->Flags & WALLF_POLYOBJ) ? B.polyOwner : side->Index();
+	if (B.skyOwner[owner]) frameSky = true;
+	return MissingTexture(seg) || B.transOwner[owner];
 }
 
 // ---------------------------------------------------------------------------
@@ -2360,8 +2839,595 @@ static void RebuildList(subsector_t* sub, int subi)
 	W.dirty[subi] = 0;
 }
 
+// ---------------------------------------------------------------------------
+// Occlusion culling (main view)
+//
+// The view directions around the camera are cut into columns (by GZDoom's
+// pseudo angle, like its clipper). For each column the walk keeps a height,
+// as the tangent of the angle above the horizontal: every ray of the column
+// below it is already stopped by something this frame draws opaque, nearer
+// than whatever the walk reaches later. It goes up when the walk has finished
+// a subsector, by that subsector's opaque walls (front to back: BSP order
+// puts a subsector's walls in front of everything in later subsectors).
+//
+// A wall stops the rays that hit it; rays below its bottom edge are stopped
+// too when that edge is the floor in front of it: such a ray is below a floor
+// there, so it went through a floor or a lower wall on its way, which the
+// frame draws opaque... unless there is a hole: a floor not drawn opaque (sky,
+// translucent, missing), a step up with no lower texture, a one-sided wall
+// with no texture. Once the walk passed a hole, the columns it covers only
+// grow by walls that continue what is already covered.
+//
+// A subsector whose walls, visible floors and ceilings are all below the
+// height of every column they cover is hidden, and so is one outside the view
+// frustum (pitch included: looking down leaves out nearly everything): the
+// walk still goes through it exactly as GZDoom's does (clipper, automap,
+// sectors reached, things, particles, missing textures, sky), but draws
+// nothing of it. A node is tested as a whole first. A sprite is not processed
+// when it is outside the frustum or below the columns it covers and behind
+// the walls that raised them (CullThing).
+//
+// Never hidden: subsectors with polyobjects, and the areas of GZDoom's render
+// hacks for open sectors (what they draw depends on which subsectors were
+// processed). The planes of 3D floors count among a subsector's heights, and
+// make it a hole (they need not be opaque); fog boundaries count with the full
+// height of their walls. Sky walls reach the sky, so they are only hidden
+// behind something as high. Missiles and models are never culled.
+// Not used with portals, skyboxes or Transfer_Heights in the level.
+// ---------------------------------------------------------------------------
+
+static constexpr int CSHIFT = 21, NCOL = 1 << (32 - CSHIFT), CMASK = NCOL - 1;
+static constexpr int BSH = 5, BLK = 1 << BSH, NBLK = NCOL >> BSH;
+
+struct CullFrame
+{
+	bool on = false;
+	double ex = 0, ey = 0;
+	float ez = 0;
+	float pl[4][4];						// view frustum sides: a x + b y + c z + d >= 0 inside (unit normals)
+	float hi[NCOL], far[NCOL];			// per column: height, farthest wall that raised it
+	uint8_t hole[NCOL];
+	// a column partly covered from either edge: [start, loX] and [upX, end]
+	uint32_t loX[NCOL], upX[NCOL];
+	float loHi[NCOL], loFar[NCOL], upHi[NCOL], upFar[NCOL];
+	uint8_t part[NCOL];					// 1: lower part, 2: upper part
+	float bHi[NBLK], bFar[NBLK];		// per block of columns: lowest height, farthest wall
+	float dirX[NCOL], dirY[NCOL];		// direction of each column's first edge
+	int who[NCOL];						// side that last raised it (pv_thingdebug)
+	bool dirs = false;
+};
+static CullFrame CF;
+static int cullWho = -1;
+static bool cullLastOn = false;		// the last walk culled (pv_raytrace)
+
+// pv_thingdebug x y [radius]: in the next frame, what CullThing decides for the things there
+static struct { bool pending = false, active = false; double x = 0, y = 0, r = 64; } TD;
+// pv_cullmax n: hide at most n nodes, subsectors and sprites a frame and report the next one (debugging)
+CVAR(Int, pv_cullmax, -1, 0)
+static int cullCount = 0;
+
+static bool CullingFrame() { return CF.on; }
+
+static inline angle_t CullAngle(double x, double y)
+{
+	// Clipper::PointToPseudoAngle
+	double vx = x - CF.ex, vy = y - CF.ey;
+	if (vx == 0 && vy == 0) return 0;
+	double r = vy / (fabs(vx) + fabs(vy));
+	if (vx < 0) r = 2. - r;
+	return xs_Fix<30>::ToFix(r);
+}
+
+static void CullBegin(HWDrawInfo* di)
+{
+	CF.on = false;
+	TD.active = TD.pending; TD.pending = false;
+	cullCount = 0;
+	if (!C.enabled || !pv_cull || r_radarclipper || C.level != di->Level || C.leaf.empty()) return;
+	auto& vp = di->Viewpoint;
+	CF.ex = vp.Pos.X; CF.ey = vp.Pos.Y; CF.ez = (float)vp.Pos.Z;	// (pv_raytrace uses it also when there is no culling)
+	// The model needs the eye in the open space of a sector: from below a floor,
+	// above a ceiling or in the void outside the map (noclip, a camera in a
+	// wall), the view reaches into the level from below its floors and through
+	// the backs of one-sided walls. GZDoom draws all that, so no culling then.
+	if (vp.sector == nullptr || vp.Pos.Z <= vp.sector->floorplane.ZatPoint(vp.Pos.XY()) || vp.Pos.Z >= vp.sector->ceilingplane.ZatPoint(vp.Pos.XY())) return;
+	{
+		// inside its subsector (a convex polygon: GZDoom's GL nodes close it with minisegs)
+		subsector_t* sub = di->Level->PointInRenderSubsector(vp.Pos.XY());
+		if (sub == nullptr || sub->numlines < 3) return;
+		for (uint32_t i = 0; i < sub->numlines; i++)
+		{
+			const seg_t& sg = sub->firstline[i];
+			const double dx = sg.v2->fX() - sg.v1->fX(), dy = sg.v2->fY() - sg.v1->fY();
+			const double cross = dx * (vp.Pos.Y - sg.v1->fY()) - dy * (vp.Pos.X - sg.v1->fX());
+			if (cross > 0.01 * sqrt(dx * dx + dy * dy)) return;	// more than 0.01 behind a seg: outside
+		}
+	}
+	if (!CF.dirs)
+	{
+		for (int k = 0; k < NCOL; k++)
+		{
+			double r = (double)((uint32_t)k << CSHIFT) / 1073741824.0;	// 0..4
+			if (r >= 3) r -= 4;
+			double x, y;
+			if (r <= 1) { y = r; x = 1 - fabs(r); }
+			else { y = 2 - r; x = -(1 - fabs(y)); }
+			double l = sqrt(x * x + y * y);
+			CF.dirX[k] = float(x / l); CF.dirY[k] = float(y / l);
+		}
+		CF.dirs = true;
+	}
+	// frustum sides from the view and projection matrices (GL space is x, height, y)
+	const float* P = di->VPUniforms.mProjectionMatrix.get();
+	const float* V = di->VPUniforms.mViewMatrix.get();
+	float M[16];
+	for (int c = 0; c < 4; c++)
+		for (int r = 0; r < 4; r++)
+		{
+			float s = 0;
+			for (int k = 0; k < 4; k++) s += P[k * 4 + r] * V[c * 4 + k];
+			M[c * 4 + r] = s;
+		}
+	for (int p = 0; p < 4; p++)
+	{
+		const int row = p < 2 ? 0 : 1;
+		const float sgn = (p & 1) ? -1.f : 1.f;
+		float g[4];
+		for (int c = 0; c < 4; c++) g[c] = M[c * 4 + 3] + sgn * M[c * 4 + row];
+		float a = g[0], b = g[2], cz = g[1], d = g[3];
+		float l = sqrtf(a * a + b * b + cz * cz);
+		if (!(l > 0)) return;
+		CF.pl[p][0] = a / l; CF.pl[p][1] = b / l; CF.pl[p][2] = cz / l; CF.pl[p][3] = d / l;
+	}
+	for (int k = 0; k < NCOL; k++) CF.hi[k] = -1e30f;
+	memset(CF.far, 0, sizeof(CF.far));
+	memset(CF.hole, 0, sizeof(CF.hole));
+	memset(CF.part, 0, sizeof(CF.part));
+	for (int b = 0; b < NBLK; b++) { CF.bHi[b] = -1e30f; CF.bFar[b] = 0; }
+	CF.on = true;
+	pvs.cullFrames++;
+}
+
+static inline bool CullOutside(float x1, float y1, float x2, float y2, float z1, float z2)
+{
+	for (int p = 0; p < 4; p++)
+	{
+		const float* P = CF.pl[p];
+		const float x = P[0] >= 0 ? x2 : x1, y = P[1] >= 0 ? y2 : y1, z = P[2] >= 0 ? z2 : z1;
+		if (P[0] * x + P[1] * y + P[2] * z + P[3] < -4.f) return true;
+	}
+	return false;
+}
+
+// a block's lowest height and farthest wall, after its columns changed
+static void CullBlock(int bb)
+{
+	float h = 1e30f, f = 0;
+	for (int k = bb << BSH, ke = k + BLK; k < ke; k++) { h = std::min(h, CF.hi[k]); f = std::max(f, CF.far[k]); }
+	CF.bHi[bb] = h; CF.bFar[bb] = f;
+}
+
+static inline void CullRaise(int k, float h, float f, uint64_t& dirty)
+{
+	if (h > CF.hi[k])
+	{
+		CF.hi[k] = h;
+		CF.who[k] = cullWho;
+		if (f > CF.far[k]) CF.far[k] = f;
+		dirty |= 1ull << (k >> BSH);
+	}
+}
+
+static inline void CullJoin(int k, uint64_t& dirty)
+{
+	if (CF.part[k] == 3 && CF.loX[k] >= CF.upX[k]) CullRaise(k, std::min(CF.loHi[k], CF.upHi[k]), std::max(CF.loFar[k], CF.upFar[k]), dirty);
+}
+
+// lowest tangent of a level edge dz above the eye, seen at distances dmin..dmax; highest
+static inline float TanLow(float dz, float dmin, float dmax) { return dz >= 0 ? dz / dmax : dz / dmin; }
+static inline float TanHigh(float dz, float dmin, float dmax) { return dz <= 0 ? dz / dmax : dz / dmin; }
+
+// An opaque wall from v1 to v2 (as the seg runs), between heights zb and zt.
+// Per column it covers: the lowest tangent of its top, the highest of its
+// bottom and its farthest distance there. Along a unit direction u the
+// distance to the wall's line is q / cross(u, D), so its inverse is linear in
+// u: no division per column. Over a column the distance is largest at an
+// edge and smallest at an edge or at the foot of the perpendicular.
+static void CullWall(const DVector2& v1, const DVector2& v2, float zt, float zb, bool grounded)
+{
+	const angle_t aS = CullAngle(v2.X, v2.Y), aE = CullAngle(v1.X, v1.Y);
+	const uint32_t span = aE - aS;
+	if (span == 0 || span > ANGLE_180) return;	// seen from behind: not drawn
+	const int kS = aS >> CSHIFT, kE = aE >> CSHIFT;
+	if (kS == kE) return;
+	const double Dx = v2.X - v1.X, Dy = v2.Y - v1.Y;
+	const double q = (v1.X - CF.ex) * Dy - (v1.Y - CF.ey) * Dx;
+	if (!(fabs(q) > 1e-6)) return;
+	const float d1 = (float)(v1 - DVector2(CF.ex, CF.ey)).Length(), d2 = (float)(v2 - DVector2(CF.ex, CF.ey)).Length();
+	if (!(d1 > 0.01f) || !(d2 > 0.01f)) return;
+	const float dzt = zt - CF.ez, dzb = zb - CF.ez;
+	// the nearest point of the wall's line, when it is on the wall
+	int kF = -1;
+	float idF = 0, dNear = std::min(d1, d2);
+	const double DD = Dx * Dx + Dy * Dy;
+	{
+		const double t = ((CF.ex - v1.X) * Dx + (CF.ey - v1.Y) * Dy) / DD;
+		if (t > 0 && t < 1)
+		{
+			const double fx = v1.X + t * Dx, fy = v1.Y + t * Dy;
+			const float pF = (float)sqrt((fx - CF.ex) * (fx - CF.ex) + (fy - CF.ey) * (fy - CF.ey));
+			if (pF > 0.01f) { kF = (int)(CullAngle(fx, fy) >> CSHIFT); idF = 1.f / pF; dNear = pF; }
+		}
+	}
+	// nothing to raise: the wall's top is nowhere above the lowest height of the blocks it is in
+	const float maxTop = TanHigh(dzt, dNear, std::max(d1, d2));
+	{
+		bool below = true;
+		const int b0 = kS >> BSH, nb = (((kE >> BSH) - b0) & (NBLK - 1)) + 1;
+		for (int i = 0; i < nb && below; i++) if (CF.bHi[(b0 + i) & (NBLK - 1)] < maxTop) below = false;
+		if (below) return;
+	}
+	pvs.occWalls++;
+	const float fDx = (float)Dx, fDy = (float)Dy, iq = (float)(1.0 / q);
+	auto inv = [&](int k) { return (CF.dirX[k] * fDy - CF.dirY[k] * fDx) * iq; };	// 1 / distance along column edge k
+	uint64_t dirty = 0;
+	// the wall over part of a column, between inverse distances ia and ib
+	auto heights = [&](int k, float ia, float ib, float& top, float& bottom, float& dfar) -> bool
+	{
+		if (!(ia > 0) || !(ib > 0)) return false;
+		float imin = std::min(ia, ib), imax = std::max(ia, ib);
+		if (k == kF) imax = std::max(imax, idF);
+		top = dzt >= 0 ? dzt * imin : dzt * imax;
+		top -= 1e-4f + 1e-4f * fabsf(top);
+		bottom = dzb <= 0 ? dzb * imin : dzb * imax;
+		bottom += 1e-4f + 1e-4f * fabsf(bottom);
+		dfar = 1.001f / imin + 0.5f;
+		return true;
+	};
+	float top, bottom, dfar;
+	// first column: covered from aS to its end
+	float iPrev = inv((kS + 1) & CMASK);
+	if (grounded && !CF.hole[kS] && heights(kS, 1.f / d2, iPrev, top, bottom, dfar) && top > CF.hi[kS])
+	{
+		if (!(CF.part[kS] & 2) || aS < CF.upX[kS] || (aS == CF.upX[kS] && top > CF.upHi[kS]))
+		{
+			CF.upX[kS] = aS; CF.upHi[kS] = top; CF.upFar[kS] = dfar; CF.part[kS] |= 2;
+		}
+		CullJoin(kS, dirty);
+	}
+	// columns covered whole
+	for (int k = (kS + 1) & CMASK; k != kE; k = (k + 1) & CMASK)
+	{
+		const float iNext = inv((k + 1) & CMASK);
+		if (heights(k, iPrev, iNext, top, bottom, dfar) && top > CF.hi[k] && ((grounded && !CF.hole[k]) || bottom <= CF.hi[k]))
+			CullRaise(k, top, dfar, dirty);
+		iPrev = iNext;
+	}
+	// last column: covered from its start to aE
+	if (grounded && !CF.hole[kE] && heights(kE, iPrev, 1.f / d1, top, bottom, dfar) && top > CF.hi[kE])
+	{
+		if (!(CF.part[kE] & 1) || aE > CF.loX[kE] || (aE == CF.loX[kE] && top > CF.loHi[kE]))
+		{
+			CF.loX[kE] = aE; CF.loHi[kE] = top; CF.loFar[kE] = dfar; CF.part[kE] |= 1;
+		}
+		CullJoin(kE, dirty);
+	}
+	for (int bb = 0; dirty; bb++, dirty >>= 1) if (dirty & 1) CullBlock(bb);
+}
+
+// the columns a box covers, as GZDoom's Clipper::CheckBox finds them; false when the eye is inside
+static bool CullRange(float x1, float y1, float x2, float y2, int& k0, int& n)
+{
+	static const uint8_t checkcoord[12][4] = { {3,0,2,1}, {3,0,2,0}, {3,1,2,0}, {0}, {2,0,2,1}, {0,0,0,0}, {3,1,3,0}, {0}, {2,0,3,1}, {2,1,3,1}, {2,1,3,0} };
+	const int boxpos = (CF.ex <= x1 ? 0 : CF.ex < x2 ? 1 : 2) + (CF.ey >= y2 ? 0 : CF.ey > y1 ? 4 : 8);
+	if (boxpos == 5) return false;
+	const float coord[4] = { y2, y1, x1, x2 };	// BOXTOP, BOXBOTTOM, BOXLEFT, BOXRIGHT
+	const uint8_t* check = checkcoord[boxpos];
+	const angle_t a1 = CullAngle(coord[check[0]], coord[check[1]]);
+	const angle_t a2 = CullAngle(coord[check[2]], coord[check[3]]);
+	k0 = a2 >> CSHIFT;
+	n = (((a1 >> CSHIFT) - k0) & CMASK) + 1;
+	return true;
+}
+
+static void CullMarkHoles(float x1, float y1, float x2, float y2)
+{
+	int k0, n;
+	if (!CullRange(x1 - 1, y1 - 1, x2 + 1, y2 + 1, k0, n)) { k0 = 0; n = NCOL; }
+	for (int i = 0; i < n; i++) CF.hole[(k0 + i) & CMASK] = 1;
+}
+
+// is everything in the box up to height ztop below the columns' heights (and, with
+// depth, behind the walls that raised them)
+static bool CullBelow(float x1, float y1, float x2, float y2, float ztop, bool depth)
+{
+	if (CF.ex >= x1 - 1 && CF.ex <= x2 + 1 && CF.ey >= y1 - 1 && CF.ey <= y2 + 1) return false;
+	int k0, n;
+	if (!CullRange(x1, y1, x2, y2, k0, n)) return false;
+	const double dx = CF.ex < x1 ? x1 - CF.ex : CF.ex > x2 ? CF.ex - x2 : 0;
+	const double dy = CF.ey < y1 ? y1 - CF.ey : CF.ey > y2 ? CF.ey - y2 : 0;
+	const float dmin = (float)sqrt(dx * dx + dy * dy);
+	const double fx = std::max(fabs(CF.ex - x1), fabs(CF.ex - x2)), fy = std::max(fabs(CF.ey - y1), fabs(CF.ey - y2));
+	const float dmax = (float)sqrt(fx * fx + fy * fy);
+	if (!(dmin > 0.5f)) return false;
+	float tan = TanHigh(ztop - CF.ez, dmin, dmax);
+	tan += 1e-4f + 1e-4f * fabsf(tan);
+	const float dlim = depth ? dmin : 1e30f;
+	int k = k0;
+	while (n > 0)
+	{
+		if ((k & (BLK - 1)) == 0 && n >= BLK)
+		{
+			const int b = k >> BSH;
+			if (CF.bHi[b] < tan || CF.bFar[b] >= dlim) return false;
+			k = (k + BLK) & CMASK; n -= BLK;
+		}
+		else
+		{
+			if (CF.hi[k] < tan || CF.far[k] >= dlim) return false;
+			k = (k + 1) & CMASK; n--;
+		}
+	}
+	return true;
+}
+
+// a node or subsector of the walk
+static bool CullHiddenTest(void* node, float& zlo, float& zhi, float& ztop);
+static void CullColumnsReport(float x1, float y1, float x2, float y2, float zbot, float ztop, bool depth);
+
+static bool CullHidden(void* node)
+{
+	float zlo, zhi, ztop;
+	if (!CullHiddenTest(node, zlo, zhi, ztop)) return false;
+	if (pv_cullmax < 0) return true;
+	if (cullCount == pv_cullmax)
+	{
+		const bool leaf = (size_t)node & 1;
+		const int index = leaf ? ((subsector_t*)((uint8_t*)node - 1))->Index() : ((node_t*)node)->Index();
+		const CullBox& b = leaf ? C.leaf[index] : C.node[index];
+		Printf("pv_cullmax: next hidden is %s %d (sector %d): box %.0f..%.0f %.0f..%.0f, walls %.0f..%.0f floors %.0f..%.0f ceilings %.0f..%.0f, top seen %.0f; eye %.0f %.0f %.0f\n",
+			leaf ? "subsector" : "node", index, leaf ? C.level->subsectors[index].sector->Index() : -1, b.x1, b.x2, b.y1, b.y2, b.wlo, b.whi, b.flo, b.fhi, b.clo, b.chi, ztop, CF.ex, CF.ey, CF.ez);
+		CullColumnsReport(b.x1, b.y1, b.x2, b.y2, zlo, ztop, false);
+		// the owners its subsectors mark visible, and the extent of their static geometry
+		std::vector<int> owners;
+		auto addSub = [&](subsector_t* sub)
+		{
+			for (uint32_t k = 0; k < sub->numlines; k++)
+				if (sub->firstline[k].sidedef) owners.push_back(sub->firstline[k].sidedef->Index());
+			owners.push_back(SectorOwner(sub->render_sector->Index()));
+		};
+		if (leaf) addSub(&C.level->subsectors[index]);
+		else
+		{
+			std::vector<void*> st{ node };
+			while (!st.empty())
+			{
+				void* n = st.back(); st.pop_back();
+				if ((size_t)n & 1) addSub((subsector_t*)((uint8_t*)n - 1));
+				else { st.push_back(((node_t*)n)->children[0]); st.push_back(((node_t*)n)->children[1]); }
+			}
+		}
+		std::sort(owners.begin(), owners.end());
+		owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+		for (int o : owners)
+		{
+			float bx1 = 1e30f, by1 = 1e30f, bz1 = 1e30f, bx2 = -1e30f, by2 = -1e30f, bz2 = -1e30f;
+			int np = 0, nv = 0;
+			for (auto& sp : B.pieces)
+			{
+				if (sp.owner != o) continue;
+				np++;
+				for (uint32_t k = 0; k < sp.nv; k++)
+				{
+					const PVVert& v = B.verts[sp.v0 + k];
+					bx1 = std::min(bx1, v.x); bx2 = std::max(bx2, v.x); by1 = std::min(by1, v.y); by2 = std::max(by2, v.y); bz1 = std::min(bz1, v.z); bz2 = std::max(bz2, v.z);
+					nv++;
+				}
+			}
+			if (o < B.nsides)
+			{
+				line_t* l = C.level->sides[o].linedef;
+				Printf("  side %d (line %d, %.0f %.0f to %.0f %.0f, sector %d): %d pieces, %d vertices, %.0f..%.0f %.0f..%.0f z %.0f..%.0f\n", o, l->Index(), l->v1->fX(), l->v1->fY(), l->v2->fX(), l->v2->fY(),
+					C.level->sides[o].sector->Index(), np, nv, bx1, bx2, by1, by2, bz1, bz2);
+			}
+			else Printf("  sector %d: %d pieces, %d vertices, %.0f..%.0f %.0f..%.0f z %.0f..%.0f\n", o - B.nsides, np, nv, bx1, bx2, by1, by2, bz1, bz2);
+		}
+	}
+	return cullCount++ < pv_cullmax;
+}
+
+static bool CullHiddenTest(void* node, float& zlo, float& zhi, float& ztop)
+{
+	const CullBox& b = ((size_t)node & 1) ? C.leaf[((subsector_t*)((uint8_t*)node - 1))->Index()] : C.node[((node_t*)node)->Index()];
+	ztop = 0;
+	if (b.x1 > b.x2) return false;
+	zlo = std::min(b.wlo, std::min(b.flo, b.clo)); zhi = std::max(b.whi, std::max(b.fhi, b.chi));
+	if (b.inf || zlo > zhi) { zlo = -CULL_BIG; zhi = CULL_BIG; }
+	if (CullOutside(b.x1, b.y1, b.x2, b.y2, zlo, zhi)) return true;
+	if (b.inf) return false;
+	// what can be seen of it: walls, floors below the eye, ceilings above it
+	ztop = b.whi;
+	if (b.flo < CF.ez) ztop = std::max(ztop, std::min(b.fhi, CF.ez));
+	if (b.chi > CF.ez) ztop = std::max(ztop, b.chi);
+	if (ztop <= -CULL_BIG) return true;	// draws nothing that can be seen from here
+	return CullBelow(b.x1, b.y1, b.x2, b.y2, ztop, false);
+}
+
+// a subsector the walk finished: its holes, then its walls
+static void CullLeafWalls(subsector_t* sub)
+{
+	auto Level = C.level;
+	const CullBox& b = C.leaf[sub->Index()];
+	if (b.hole) CullMarkHoles(b.x1, b.y1, b.x2, b.y2);
+	seg_t* seg = sub->firstline;
+	const int first = int(seg - &Level->segs[0]);
+	for (uint32_t n = 0; n < sub->numlines; n++, seg++)
+	{
+		if (!C.segHole[first + n]) continue;
+		// a hole at a wall: the columns it covers, seen from in front
+		const angle_t aS = CullAngle(seg->v2->fX(), seg->v2->fY()), aE = CullAngle(seg->v1->fX(), seg->v1->fY());
+		const uint32_t span = aE - aS;
+		if (span == 0 || span > ANGLE_180) continue;
+		for (int k = aS >> CSHIFT, e = ((aE >> CSHIFT) + 1) & CMASK; k != e; k = (k + 1) & CMASK) CF.hole[k] = 1;
+	}
+	seg = sub->firstline;
+	for (uint32_t n = sub->numlines; n--; seg++)
+	{
+		side_t* side = seg->sidedef;
+		if (side == nullptr || (side->Flags & WALLF_POLYOBJ)) continue;
+		const int s = side->Index();
+		const SideOcc& o = C.side[s];
+		if (o.nq == 0 || IsLit(s)) continue;	// lit: GZDoom draws it only when its own checks pass
+		const DVector2 a = seg->v1->fPos(), c = seg->v2->fPos();
+		cullWho = s;
+		for (int i = 0; i < o.nq; i++)
+		{
+			const OccQuad& q = o.q[i];
+			// the part of the wall along this seg (it must cover the seg), its lowest top and highest bottom
+			const double lx = q.x2 - q.x1, ly = q.y2 - q.y1, ll = lx * lx + ly * ly;
+			if (!(ll > 0)) continue;
+			const double sa = ((a.X - q.x1) * lx + (a.Y - q.y1) * ly) / ll, sc = ((c.X - q.x1) * lx + (c.Y - q.y1) * ly) / ll;
+			const double tol = 0.01 / sqrt(ll);
+			if (sa < -tol || sa > 1 + tol || sc < -tol || sc > 1 + tol) continue;
+			const double sa1 = clamp(sa, 0., 1.), sc1 = clamp(sc, 0., 1.);
+			const float zt = (float)std::min(q.zt1 + sa1 * (q.zt2 - q.zt1), q.zt1 + sc1 * (q.zt2 - q.zt1));
+			const float zb = (float)std::max(q.zb1 + sa1 * (q.zb2 - q.zb1), q.zb1 + sc1 * (q.zb2 - q.zb1));
+			if (zt > zb) CullWall(a, c, zt, zb, q.grounded);
+		}
+	}
+}
+
+static void ThingDebug(AActor* thing, const DVector3& pos, float x1, float y1, float x2, float y2, float zbot, float ztop, float reach, bool hidden)
+{
+	Printf("pv_thingdebug: %s %s frame %d at %.0f %.0f %.0f floorz %.0f scale %.2f %.2f reach %.0f box %.0f..%.0f %.0f..%.0f z %.0f..%.0f eye %.0f %.0f %.0f: %s\n",
+		thing->GetClass()->TypeName.GetChars(), thing->sprite >= 0 && thing->sprite < (int)sprites.Size() ? sprites[thing->sprite].name : "?", thing->frame,
+		pos.X, pos.Y, pos.Z, thing->floorz, thing->Scale.X, thing->Scale.Y, reach, x1, x2, y1, y2, zbot, ztop, CF.ex, CF.ey, CF.ez, hidden ? "HIDDEN" : "drawn");
+	CullColumnsReport(x1, y1, x2, y2, zbot, ztop, true);
+}
+
+// why a box is hidden: the frustum, or the columns it covers and the walls that raised them
+static void CullColumnsReport(float x1, float y1, float x2, float y2, float zbot, float ztop, bool depth)
+{
+	auto Level = C.level;
+	if (CullOutside(x1, y1, x2, y2, zbot, ztop)) { Printf("  outside the frustum\n"); return; }
+	int k0, n;
+	if (!CullRange(x1, y1, x2, y2, k0, n)) { Printf("  eye inside\n"); return; }
+	const double dx = CF.ex < x1 ? x1 - CF.ex : CF.ex > x2 ? CF.ex - x2 : 0;
+	const double dy = CF.ey < y1 ? y1 - CF.ey : CF.ey > y2 ? CF.ey - y2 : 0;
+	const float dmin = (float)sqrt(dx * dx + dy * dy);
+	const double fx = std::max(fabs(CF.ex - x1), fabs(CF.ex - x2)), fy = std::max(fabs(CF.ey - y1), fabs(CF.ey - y2));
+	const float dmax = (float)sqrt(fx * fx + fy * fy);
+	const float tan = TanHigh(ztop - CF.ez, dmin, dmax);
+	int open = 0, sides[8], ns = 0;
+	float hmin = 1e30f, fmax = 0;
+	for (int i = 0; i < n; i++)
+	{
+		const int k = (k0 + i) & CMASK;
+		if (CF.hi[k] < tan || (depth && CF.far[k] >= dmin)) { open++; continue; }
+		hmin = std::min(hmin, CF.hi[k]); fmax = std::max(fmax, CF.far[k]);
+		bool seen = false;
+		for (int j = 0; j < ns; j++) seen |= sides[j] == CF.who[k];
+		if (!seen && ns < 8) sides[ns++] = CF.who[k];
+	}
+	Printf("  columns %d..%d: %d open, dmin %.0f tan %.4f; closed ones: lowest %.4f, farthest wall %.0f\n", k0, (k0 + n - 1) & CMASK, open, dmin, tan, hmin, fmax);
+	for (int j = 0; j < ns; j++)
+	{
+		const int s = sides[j];
+		if (s < 0 || s >= (int)Level->sides.Size()) { Printf("  raised by %d\n", s); continue; }
+		side_t& sd = Level->sides[s];
+		line_t* l = sd.linedef;
+		sector_t* fs = sd.sector;
+		sector_t* bs = l->sidedef[0] == &sd ? l->backsector : l->frontsector;
+		Printf("  raised by side %d (line %d, %.0f %.0f to %.0f %.0f), front %d floor %.0f ceil %.0f, back %d floor %.0f ceil %.0f\n", s, l->Index(),
+			l->v1->fX(), l->v1->fY(), l->v2->fX(), l->v2->fY(), fs->Index(), fs->floorplane.ZatPoint(l->v1), fs->ceilingplane.ZatPoint(l->v1),
+			bs ? bs->Index() : -1, bs ? bs->floorplane.ZatPoint(l->v1) : 0., bs ? bs->ceilingplane.ZatPoint(l->v1) : 0.);
+		const SideOcc& o = C.side[s];
+		for (int i = 0; i < o.nq; i++)
+			Printf("    quad %.0f %.0f to %.0f %.0f, top %.0f %.0f, bottom %.0f %.0f%s\n", o.q[i].x1, o.q[i].y1, o.q[i].x2, o.q[i].y2, o.q[i].zt1, o.q[i].zt2, o.q[i].zb1, o.q[i].zb2, o.q[i].grounded ? ", grounded" : "");
+	}
+}
+
+// the lines between the last frame's eye and a point, with the sectors and walls there
+CCMD(pv_raytrace)
+{
+	if (argv.argc() < 3 || C.level == nullptr) { Printf("pv_raytrace x y [z]: the lines between the eye and a point (z: the ray's height there)\n"); return; }
+	auto Level = C.level;
+	const DVector2 e(CF.ex, CF.ey), t(atof(argv[1]), atof(argv[2]));
+	const double tz = argv.argc() > 3 ? atof(argv[3]) : CF.ez;
+	const DVector2 d = t - e;
+	std::vector<std::pair<double, int>> hits;
+	for (auto& l : Level->lines)
+	{
+		const DVector2 a = l.v1->fPos(), ld = l.v2->fPos() - a, ea = a - e;
+		const double den = d.X * ld.Y - d.Y * ld.X;
+		if (fabs(den) < 1e-12) continue;
+		const double f = (ea.X * ld.Y - ea.Y * ld.X) / den, g = (ea.X * d.Y - ea.Y * d.X) / den;
+		if (f > 0 && f < 1 && g >= 0 && g <= 1) hits.push_back({ f, l.Index() });
+	}
+	std::sort(hits.begin(), hits.end());
+	sector_t* es = Level->PointInRenderSubsector(e)->render_sector;
+	Printf("pv_raytrace: eye %.0f %.0f %.1f in sector %d (floor %.0f ceiling %.0f), culling %s, %d lines\n", CF.ex, CF.ey, CF.ez, es->Index(), es->floorplane.ZatPoint(e), es->ceilingplane.ZatPoint(e), cullLastOn ? "on" : "off", (int)hits.size());
+	for (auto& h : hits)
+	{
+		line_t& l = Level->lines[h.second];
+		const DVector2 p = e + d * h.first;
+		const bool fromFront = (l.v2->fX() - l.v1->fX()) * (e.Y - l.v1->fY()) - (l.v2->fY() - l.v1->fY()) * (e.X - l.v1->fX()) <= 0;
+		side_t* near = l.sidedef[fromFront ? 0 : 1];
+		sector_t* ns = fromFront ? l.frontsector : l.backsector;
+		sector_t* fs = fromFront ? l.backsector : l.frontsector;
+		FString segs;
+		if (near)
+			for (int k = 0; k < near->numsegs; k++)
+			{
+				seg_t* sg = near->segs[k];
+				const int si = int(sg - &Level->segs[0]);
+				segs.AppendFormat(" seg %d (sub %d%s)", si, sg->Subsector ? sg->Subsector->Index() : -1, C.segHole[si] ? " HOLE" : "");
+			}
+		const SideOcc* o = near ? &C.side[near->Index()] : nullptr;
+		Printf("  %.0f at %.0f %.0f ray z %.1f: line %d (side %d) sector %d floor %.0f ceil %.0f -> sector %d floor %.0f ceil %.0f; lower tex %s, occluder quads %d lower %d%s\n",
+			h.first * d.Length(), p.X, p.Y, CF.ez + h.first * (tz - CF.ez), h.second, near ? near->Index() : -1,
+			ns ? ns->Index() : -1, ns ? ns->floorplane.ZatPoint(p) : 0., ns ? ns->ceilingplane.ZatPoint(p) : 0.,
+			fs ? fs->Index() : -1, fs ? fs->floorplane.ZatPoint(p) : 0., fs ? fs->ceilingplane.ZatPoint(p) : 0.,
+			near && TexMan.GetGameTexture(near->GetTexture(side_t::bottom), true) && TexMan.GetGameTexture(near->GetTexture(side_t::bottom), true)->isValid() ? "yes" : "no",
+			o ? o->nq : -1, o ? o->lower : -1, segs.GetChars());
+	}
+}
+
+CCMD(pv_thingdebug)
+{
+	if (argv.argc() < 3) { Printf("pv_thingdebug x y [radius]: what culling decides for the things there in the next frame\n"); return; }
+	TD.x = atof(argv[1]); TD.y = atof(argv[2]); TD.r = argv.argc() > 3 ? atof(argv[3]) : 64.;
+	TD.pending = true;
+}
+
+// a sprite: outside the frustum, or below the columns and behind their walls
+static bool CullThing(AActor* thing, const DVector3& pos, double r, float reach)
+{
+	if (!CF.on || (thing->flags & MF_MISSILE)) return false;	// HWSprite::Process marks a player's missile on its first frame
+	const double s = std::max(fabs(thing->Scale.X), fabs(thing->Scale.Y));
+	const double rz = 2.0 * reach * s + fabs(thing->SpriteOffset.Y) + fabs(thing->WorldOffset.Z) + 32.0;
+	const double rh = r + reach * s;	// billboards may lean toward the camera
+	// gl_spriteclip can lift a sprite out of the floor
+	const double ztop = std::max(pos.Z, thing->floorz) + rz;
+	const double zbot = std::min(pos.Z, thing->floorz) - rz;
+	const float x1 = float(pos.X - rh), y1 = float(pos.Y - rh), x2 = float(pos.X + rh), y2 = float(pos.Y + rh);
+	bool hidden = CullOutside(x1, y1, x2, y2, (float)zbot, (float)ztop) || CullBelow(x1, y1, x2, y2, (float)ztop, true);
+	if (TD.active && (pos.XY() - DVector2(TD.x, TD.y)).Length() <= TD.r) ThingDebug(thing, pos, x1, y1, x2, y2, (float)zbot, (float)ztop, reach, hidden);
+	if (hidden && pv_cullmax >= 0)
+	{
+		if (cullCount == pv_cullmax) ThingDebug(thing, pos, x1, y1, x2, y2, (float)zbot, (float)ztop, reach, hidden);
+		hidden = cullCount++ < pv_cullmax;
+	}
+	if (hidden)
+	{
+		pvs.culledThings++;
+		return true;
+	}
+	return false;
+}
+
 // HWDrawInfo::AddLine, portalclip = false, camera not out of bounds
-static void WalkLine(HWDrawInfo* di, seg_t* seg, subsector_t* sub, sector_t* currentsector)
+static void WalkLine(HWDrawInfo* di, seg_t* seg, subsector_t* sub, sector_t* currentsector, bool hidden = false)
 {
 	auto& clipper = *di->mClipper;
 	angle_t startAngle = clipper.GetClipAngle(seg->v2);
@@ -2416,8 +3482,21 @@ static void WalkLine(HWDrawInfo* di, seg_t* seg, subsector_t* sub, sector_t* cur
 
 	if (ispoly || seg->linedef->validcount != validcount)
 	{
-		if (!ispoly) seg->linedef->validcount = validcount;
-		if (PV_BspLine(di, seg))
+		// GZDoom processes the whole line at its first seg the walk lets through. A
+		// hidden seg leaves it to a visible one (it draws the whole line), unless
+		// GZDoom must process it there (missing textures: the render hacks).
+		bool process;
+		if (hidden)
+		{
+			process = PV_BspLineHidden(seg);
+			if (process && !ispoly) seg->linedef->validcount = validcount;
+		}
+		else
+		{
+			if (!ispoly) seg->linedef->validcount = validcount;
+			process = PV_BspLine(di, seg);
+		}
+		if (process)
 		{
 			HWWall wall;
 			HWWallDispatcher disp(di);
@@ -2446,6 +3525,8 @@ static void WalkPolyNode(HWDrawInfo* di, void* node, subsector_t* parent, sector
 }
 
 // HWDrawInfo::DoSubsector + AddLines
+static bool cullHidden = false;		// walking a node that is hidden as a whole
+
 static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 {
 	sector_t* sector = sub->sector;
@@ -2454,6 +3535,12 @@ static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 	if (sub->flags & SSECF_POLYORG) return;
 	// (SSRF_SEEN is only set by sector portal coverage, which is not used here)
 	if (di->mClipper->IsBlocked()) return;
+	bool hidden = false;
+	if (CF.on && !C.leaf[sub->Index()].inf)
+	{
+		hidden = cullHidden || CullHidden((uint8_t*)sub + 1);
+		if (hidden) pvs.culledSubs++;
+	}
 
 	auto Level = di->Level;
 	// hw_FakeFlat returns the sector itself unless it has a Transfer_Heights control sector
@@ -2486,7 +3573,7 @@ static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 		{
 			uint32_t a = *e & WA_MASK;
 			seg_t* seg = &Level->segs[*e & WS_MASK];
-			if (a == WA_FULL) { WalkLine(di, seg, sub, fakesector); continue; }
+			if (a == WA_FULL) { WalkLine(di, seg, sub, fakesector, hidden); continue; }
 			if (a == WA_MINI && (sub->flags & SSECMF_DRAWN)) continue;
 			angle_t startAngle = clipper.GetClipAngle(seg->v2);
 			angle_t endAngle = clipper.GetClipAngle(seg->v1);
@@ -2529,10 +3616,20 @@ static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 	{
 		sector->validcount = validcount;
 		sector->MoreFlags |= SECMF_DRAWN;
+		pvs.secs++;
 		if (gl_render_things && (sector->touching_renderthings || sector->sectorportal_thinglist))
+		{
 			di->RenderThings(sub, fakesector);
+		}
+	}
+	pvs.subs++;
+	if (hidden)
+	{
+		HiddenSubsector(di, sub, sector, fakesector);
+		return;
 	}
 	MarkSubsector(di, sub, sector, fakesector);
+	if (CF.on) CullLeafWalls(sub);
 }
 
 // HWDrawInfo::RenderBSPNode
@@ -2541,6 +3638,7 @@ static void WalkNode(HWDrawInfo* di, void* node)
 	while (!((size_t)node & 1))
 	{
 		node_t* bsp = (node_t*)node;
+		pvs.nodes++;
 		int side = R_PointOnSide(di->viewx, di->viewy, bsp);
 		WalkNode(di, bsp->children[side]);
 		side ^= 1;
@@ -2549,6 +3647,14 @@ static void WalkNode(HWDrawInfo* di, void* node)
 			if (!(di->no_renderflags[bsp->Index()] & SSRF_SEEN)) return;
 		}
 		node = bsp->children[side];
+		if (CF.on && !cullHidden && !((size_t)node & 1) && CullHidden(node))
+		{
+			pvs.culledTrees++;
+			cullHidden = true;
+			WalkNode(di, node);
+			cullHidden = false;
+			return;
+		}
 	}
 	WalkSubsector(di, (subsector_t*)((uint8_t*)node - 1));
 }
@@ -2568,8 +3674,60 @@ static void Walk(HWDrawInfo* di, bool drawpsprites)
 	di->viewx = FLOAT2FIXED(vp.Pos.X);
 	di->viewy = FLOAT2FIXED(vp.Pos.Y);
 	validcount++;
+	double tw = emscripten_get_now();
+	CullBegin(di);
+	cullHidden = false;
 	WalkNode(di, di->Level->HeadNode());
+	cullLastOn = CF.on;
+	CF.on = false;
+	pvs.walk += emscripten_get_now() - tw;
 	if (drawpsprites) di->PreparePlayerSprites(vp.sector, di->in_area);
+}
+
+// ---------------------------------------------------------------------------
+// GZDoom's render hacks for missing textures add subsectors' planes to sectors
+// (AddOtherFloorPlane), each drawn as its own triangle fan: hundreds of draws a
+// frame on some maps. A run of them with the same lights goes out as one draw
+// of the same triangles in the same order (HWFlat::DrawOtherPlanes, hooked).
+// ---------------------------------------------------------------------------
+
+CVAR(Bool, pv_mergeplanes, true, 0)
+
+static void MergeOtherPlanes(TMap<int, gl_subsectorrendernode*>& planes)
+{
+	auto vd = screen->mVertexData;
+	auto tris = [](const gl_subsectorrendernode* n) { return n->sub->numlines >= 3 ? 3 * (n->sub->numlines - 2) : 0u; };
+	TMap<int, gl_subsectorrendernode*>::Iterator it(planes);
+	TMap<int, gl_subsectorrendernode*>::Pair* pair;
+	while (it.NextPair(pair))
+	{
+		for (gl_subsectorrendernode* node = pair->Value; node != nullptr; node = node->next)
+		{
+			unsigned total = tris(node);
+			int run = 1;
+			gl_subsectorrendernode* end = node->next;
+			for (; end != nullptr && end->lightindex == node->lightindex; end = end->next, run++) total += tris(end);
+			if (run < 2 || total == 0) continue;
+			auto alloc = vd->AllocVertices(total);
+			FFlatVertex* out = alloc.first;
+			for (gl_subsectorrendernode* n = node; n != end; n = n->next)
+			{
+				const FFlatVertex* fan = vd->GetBuffer(n->vertexindex);
+				for (unsigned i = 1; i + 1 < n->sub->numlines; i++) { *out++ = fan[0]; *out++ = fan[i]; *out++ = fan[i + 1]; }
+			}
+			node->vertexindex = alloc.second;
+			node->vertexcount = (int)total;
+			node->next = end;
+			pvs.mergedPlanes += run;
+		}
+	}
+}
+
+void PV_MergeOtherPlanes(HWDrawInfo* di)
+{
+	if (!pv_mergeplanes) return;
+	MergeOtherPlanes(di->otherFloorPlanes);
+	MergeOtherPlanes(di->otherCeilingPlanes);
 }
 
 // pv_walkcheck: GZDoom's walk from the same start; compare what both changed
@@ -2911,15 +4069,18 @@ EMSCRIPTEN_KEEPALIVE void pv_exec(const char* cmd)
 
 }
 
+// the launcher's "Uncapped frame rate" (PVDraw.setUncapped, paced by the GPU)
 CCMD(pv_uncap)
 {
-	emscripten_set_main_loop_timing(EM_TIMING_SETIMMEDIATE, 0);
+	if (!EM_ASM_INT({ return window.PVDraw && PVDraw.setUncapped && PVDraw.setUncapped(true) ? 1 : 0; }))
+		emscripten_set_main_loop_timing(EM_TIMING_SETIMMEDIATE, 0);
 	Printf("pv: frame rate uncapped\n");
 }
 
 CCMD(pv_cap)
 {
-	emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
+	if (!EM_ASM_INT({ return window.PVDraw && PVDraw.setUncapped && PVDraw.setUncapped(false) ? 1 : 0; }))
+		emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
 	Printf("pv: frame rate capped to the display\n");
 }
 
@@ -2980,6 +4141,8 @@ CCMD(pv_stats)
 		pvs.update / n, pvs.tic / n, pvs.checked / n, pvs.refresh / n, pvs.owners / n, pvs.lit / n, pvs.dyn / n, pvs.portals / n, pvs.sprites / n,
 		(int)D.owners.size(), (int)T.hotSec.size(), (int)T.hotSide.size(), (int)T.candSec.size(), (int)T.candSide.size(),
 		pvs.visTris / n, (int)B.idx.size() / 3, pvs.visOwners / n, pvs.transItems / n, pvs.hackFlats / n, pvs.litDraws / n, pvs.litOwners / n, pvs.litSprites / n, pvs.brightSprites / n, 100. * pvs.skyViews / n);
+	Printf("pv_stats walk %.3f ms: %.0f nodes, %.0f subsectors (%.0f hidden, %.0f hidden nodes), %.0f sectors; %.0f walls raised the horizon, %.0f sprites culled; culling in %.0f%% of frames; %.0f hack planes merged\n",
+		pvs.walk / n, pvs.nodes / n, pvs.subs / n, pvs.culledSubs / n, pvs.culledTrees / n, pvs.secs / n, pvs.occWalls / n, pvs.culledThings / n, 100. * pvs.cullFrames / n, pvs.mergedPlanes / n);
 	if (pvs.walkchecks > 0)
 		Printf("pv_walkcheck: %.0f of %.0f frames identical to GZDoom's walk (GZDoom's walk %.3f ms without things)\n",
 			pvs.walkok, pvs.walkchecks, pvs.gzwalk / pvs.walkchecks);

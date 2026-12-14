@@ -377,7 +377,7 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
 
   function makeAtlas(pages) {
     if (R.atlas) gl.deleteTexture(R.atlas);
-    R.atlas = gl.createTexture(); R.atlasPages = pages; R.shelves = [];
+    R.atlas = gl.createTexture(); R.atlasPages = pages; R.shelves = []; R.atlasUsed = 0;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.atlas);
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, AMIPS + 1, gl.RGBA8, ATLAS, ATLAS, pages);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -413,27 +413,43 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
   }
 
   function loadSprite(id) {
-    let px = texPixels(id);
+    const px = texPixels(id);
     if (!px) { setTexInfo(id, 0, 0, 0, 0, 0, 0, 1, 1); return; }
     let at = atlasAlloc(px.w, px.h);
     if (!at && cellSize(px.w) <= ATLAS && cellSize(px.h) <= ATLAS && R.atlasPages < ATLAS_MAX_PAGES) {
       growAtlas();
-      px = texPixels(id);   // the pixel buffer is shared with the sprites placed again
       at = atlasAlloc(px.w, px.h);
     }
     if (!at) { console.warn(`pvdraw: no room in the sprite atlas for ${px.w}x${px.h}`); setTexInfo(id, 0, 0, 0, 0, 0, 0, 1, 1); return; }
+    R.atlasUsed += at.w * at.h;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.atlas);
     uploadSprite(at, px);
     setTexInfo(id, at.page, at.x / ATLAS, at.y / ATLAS, 1, px.w / ATLAS, px.h / ATLAS, px.w, px.h);
     R.spriteIds.push(id);
   }
 
-  // a bigger atlas, with every sprite so far placed again
-  function growAtlas() {
-    const ids = R.spriteIds;
-    makeAtlas(Math.min(R.atlasPages + 2, ATLAS_MAX_PAGES));
-    R.spriteIds = [];
-    for (const id of ids) loadSprite(id);
+  // A bigger atlas. The pages so far are copied over on the GPU, every mip
+  // level, so the sprites keep their places (decoding them all again would
+  // stall the frame).
+  function growAtlas(pages = R.atlasPages + 2) {
+    pages = Math.min(pages, ATLAS_MAX_PAGES);
+    if (pages <= R.atlasPages) return;
+    const old = R.atlas, oldPages = R.atlasPages, shelves = R.shelves, used = R.atlasUsed;
+    R.atlas = null;
+    makeAtlas(pages);
+    R.shelves = shelves; R.atlasUsed = used;
+    const fb = gl.createFramebuffer(), read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.atlas);
+    for (let page = 0; page < oldPages; page++) {
+      for (let m = 0; m <= AMIPS; m++) {
+        gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, old, m, page);
+        gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, m, 0, 0, page, 0, 0, ATLAS >> m, ATLAS >> m);
+      }
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.deleteFramebuffer(fb);
+    gl.deleteTexture(old);
     console.log(`pvdraw: sprite atlas grown to ${R.atlasPages} pages`);
   }
 
@@ -475,7 +491,7 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
   function restartTextures() {
     for (const b of R.buckets.values()) if (b.tex) gl.deleteTexture(b.tex);
     R.buckets.clear(); R.layer = []; R.texLoaded = 0;
-    R.shelves = []; R.spriteIds = [];
+    R.shelves = []; R.spriteIds = []; R.atlasUsed = 0;
     R.tiData = null; R.tiRows = 0;
     setFilter(R.atlas);
     loadTextures();
@@ -544,7 +560,21 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
     const n = Module._pv_ntex();
     if (n <= R.texLoaded) return;
     const touched = new Set();
+    // A level's sprite precache brings many sprites at once: when they won't
+    // fit, the atlas grows first, once, rather than every few sprites (each
+    // time placing all the sprites so far again).
+    let need = 0;
+    for (let id = R.texLoaded; id < n; id++) {
+      const ti = Module._pv_texinfo(id) >> 2;
+      if (I32()[ti + 2]) need += cellSize(I32()[ti]) * cellSize(I32()[ti + 1]);
+    }
+    const fits = (pages) => R.atlasUsed + need <= 0.8 * pages * ATLAS * ATLAS;
     withUnpack(() => {
+      if (need > 0 && !fits(R.atlasPages)) {
+        let pages = R.atlasPages;
+        while (pages < ATLAS_MAX_PAGES && !fits(pages)) pages += 2;
+        if (pages > R.atlasPages) growAtlas(pages);
+      }
       for (let id = R.texLoaded; id < n; id++) {
         const ti = Module._pv_texinfo(id) >> 2;
         const w = I32()[ti], h = I32()[ti + 1], sprite = I32()[ti + 2];
@@ -943,9 +973,103 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
     c.polygonOffset = function (f, u) { b.set(PF, f); b.set(PU, u); polygonOffset.call(this, f, u); };
   }
 
+  // ---------------------------------------------------------------- frame pacing
+  // "Uncapped frame rate" runs the engine's main loop back to back (Emscripten's
+  // setImmediate timing). Nothing then stops it from queueing frames faster
+  // than the GPU draws them: the loop counts 200 frames a second while the
+  // browser shows a few and stalls the page for hundreds of milliseconds at a
+  // time. Two limits keep it in step:
+  // - A fence after each frame tells when the GPU has finished it. While the
+  //   oldest unfinished frame is older than pace.ageMs (or pace.max frames are
+  //   unfinished) the GPU is behind. (The browser reports finished fences about
+  //   once per display refresh, so a GPU that keeps up never makes the loop wait.)
+  // - A GPU that keeps up with the frames can still leave the browser no time
+  //   to show them: the screen then misses refreshes. So the loop draws at most
+  //   pace.perRefresh frames per display refresh. A missed refresh halves that
+  //   and remembers where it missed (pace.ceiling); a run of shown ones raises
+  //   it again, to just below the ceiling, which itself doubles after ten
+  //   seconds or so without a miss (up to pace.maxPerRefresh). At 1 frame
+  //   per refresh it draws what the capped loop draws. A refresh missed while
+  //   one frame took longer than a refresh (loading, compiling a shader), or
+  //   in the few refreshes after it, is the engine's, not the GPU's, and
+  //   changes nothing.
+  // While either limit holds, the loop only checks again every few milliseconds
+  // (setTimeout timing).
+  const pace = {
+    on: false, hooked: false, q: [], waiting: false, max: 64, ageMs: 25, giveUpMs: 500,
+    perRefresh: 4, maxPerRefresh: 64, startPerRefresh: 4, ceiling: 65, since: 0, lastRaf: 0, refreshMs: 1000 / 60, good: 0, raf: 0, t0: 0, longest: 0, grace: 0,
+  };
+  function paceRefresh(t) {
+    if (!pace.on) { pace.raf = 0; return; }
+    pace.raf = requestAnimationFrame(paceRefresh);
+    if (pace.lastRaf) {
+      const gap = t - pace.lastRaf;
+      pace.refreshMs = Math.min(gap, pace.refreshMs * 1.01);   // the display's period: the shortest gap lately
+      if (pace.longest > pace.refreshMs) { pace.good = 0; pace.grace = 4; }   // a long frame: not the GPU's doing
+      else if (pace.grace > 0) pace.grace--;
+      else if (gap > 1.5 * pace.refreshMs) {
+        pace.ceiling = pace.perRefresh;
+        pace.perRefresh = Math.max(1, pace.perRefresh >> 1);
+        pace.good = 0;
+      } else {
+        pace.good++;
+        if (pace.good % 20 === 0) pace.perRefresh = Math.max(1, Math.min(pace.ceiling - 1, pace.perRefresh + Math.max(1, pace.perRefresh >> 2)));
+        if (pace.good >= 600) { pace.good = 0; pace.ceiling = Math.min(pace.maxPerRefresh + 1, pace.ceiling * 2); }
+      }
+    }
+    pace.lastRaf = t;
+    pace.since = 0;
+    pace.longest = 0;
+  }
+  function pacingHooks() {
+    if (pace.hooked) return;
+    pace.hooked = true;
+    const pre = Module.preMainLoop, post = Module.postMainLoop;
+    Module.preMainLoop = function () {
+      if (pace.on && gl) {
+        const q = pace.q, now = performance.now();
+        // (a fence that never signals, as on a lost context, is given up on)
+        while (q.length && (now - q[0].t > pace.giveUpMs || gl.getSyncParameter(q[0].f, gl.SYNC_STATUS) === gl.SIGNALED)) gl.deleteSync(q.shift().f);
+        const behind = q.length >= pace.max || (q.length > 0 && now - q[0].t > pace.ageMs) ||
+          (pace.since >= pace.perRefresh && now - pace.lastRaf < 250);   // (no refreshes: a hidden page)
+        if (behind !== pace.waiting) {
+          pace.waiting = behind;
+          window._emscripten_set_main_loop_timing(behind ? 0 : 2, 0);   // EM_TIMING_SETTIMEOUT / EM_TIMING_SETIMMEDIATE
+        }
+        if (behind) return false;   // skip this turn of the loop
+        pace.t0 = now;
+      }
+      return pre ? pre.apply(this, arguments) : undefined;
+    };
+    Module.postMainLoop = function () {
+      if (post) post.apply(this, arguments);
+      if (pace.on && gl) {
+        pace.since++;
+        pace.longest = Math.max(pace.longest, performance.now() - pace.t0);
+        const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (f) { pace.q.push({ f, t: performance.now() }); gl.flush(); }
+      }
+    };
+  }
+  // true: run the main loop back to back, paced by the GPU; false: once per display refresh
+  function setUncapped(on) {
+    const timing = window._emscripten_set_main_loop_timing;   // gzdoom.js is a classic script: a global
+    if (typeof timing !== 'function') return false;
+    pacingHooks();
+    pace.on = !!on;
+    pace.waiting = false;
+    if (gl) { for (const o of pace.q) gl.deleteSync(o.f); pace.q.length = 0; }
+    pace.perRefresh = pace.startPerRefresh; pace.ceiling = pace.maxPerRefresh + 1; pace.since = 0; pace.good = 0; pace.grace = 0; pace.lastRaf = 0;
+    if (pace.on && !pace.raf) pace.raf = requestAnimationFrame(paceRefresh);
+    if (!pace.on && pace.raf) { cancelAnimationFrame(pace.raf); pace.raf = 0; }
+    timing(pace.on ? 2 : 1, pace.on ? 0 : 1);   // EM_TIMING_SETIMMEDIATE / EM_TIMING_RAF
+    return true;
+  }
+
   // ---------------------------------------------------------------- install
   // Capture GZDoom's WebGL2 context when the engine creates it.
   window.PVDraw = {
+    setUncapped,
     install(canvas) {
       const orig = canvas.getContext.bind(canvas);
       canvas.getContext = function (type, attrs) {
@@ -957,6 +1081,7 @@ ${opts.alpha ? '  if (base.a <= vMode.y) discard;' : ''}
       Module.pvDraw = frame;
       Module.pvReady = false;
     },
+    pace,   // frame pacing settings (tuning)
     stats: () => (R ? R.stats : null),
     internals: () => R,   // for development checks
     debug: { noClipLine: false, noSkyWalls: false, noCull: false, drawAll: false, noMasked: false, noTransSprites: false, skipGroup: null },

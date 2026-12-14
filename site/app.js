@@ -193,6 +193,11 @@
     // last tic took ("smoothing" meant for multi-threaded desktop builds). In the
     // single-threaded browser build that is pure wasted frame time, so always off.
     args.push('+r_ticstability', '0');
+    // GZDoom's seamless walls: a vertex wherever another wall's edge meets a
+    // wall's edge, so no hairline cracks there (GZDoom's default leaves them;
+    // through them the culled renderer would show what lies behind instead of
+    // hidden walls). Built once with the level; costs nothing per frame.
+    args.push('+gl_seamless', '1');
     const gore = $('gore').checked;
     args.push('+set', 'explodey', gore ? '1' : '0');
     args.push('+vid_fps', $('fps').checked ? '1' : '0');
@@ -455,18 +460,14 @@
   // The engine's main loop runs once per display refresh (requestAnimationFrame).
   // "Uncapped frame rate" switches it to Emscripten's setImmediate timing, which
   // starts the next frame as soon as one is done, like desktop GZDoom with vsync
-  // off (the web build has no vid_maxfps limiter). gzdoom.js is a classic script,
-  // so its timing function is a global. While the tab is hidden the loop goes
-  // back to requestAnimationFrame, which the browser stops, so a background tab
-  // doesn't keep playing and using power.
+  // off (the web build has no vid_maxfps limiter), paced so it never queues more
+  // frames than the GPU can draw (PVDraw.setUncapped). While the tab is hidden
+  // the loop goes back to requestAnimationFrame, which the browser stops, so a
+  // background tab doesn't keep playing and using power.
   function applyFrameTiming() {
     if (!uncapped || !gameReady) return;
-    if (typeof window._emscripten_set_main_loop_timing !== 'function') {
+    if (!window.PVDraw || !PVDraw.setUncapped(!document.hidden))
       console.warn('Uncapped frame rate: the engine has no _emscripten_set_main_loop_timing');
-      return;
-    }
-    const fast = !document.hidden;
-    window._emscripten_set_main_loop_timing(fast ? 2 : 1, fast ? 0 : 1);   // EM_TIMING_SETIMMEDIATE / EM_TIMING_RAF
   }
 
   // ------------------------------------------------------------ callbacks from the engine (EM_ASM)

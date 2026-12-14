@@ -84,6 +84,18 @@ const HOOKS = [
     'EXTERN_CVAR (Bool, cl_spreaddecals)\nvoid PV_DecalAttached(side_t* side);\n'],
   ['src/playsim/a_decals.cpp', '\telse wall->AttachedDecals = this;\n',
     '\telse { wall->AttachedDecals = this; PV_DecalAttached(wall); }\n'],
+  // the planes GZDoom's render hacks add for missing textures: one draw per run of
+  // subsectors instead of one per subsector (PV_MergeOtherPlanes)
+  ['src/rendering/hwrenderer/scene/hw_drawinfo.h', '\tint\t\t\t\t\t\t\tvertexindex;\n};\n',
+    '\tint\t\t\t\t\t\t\tvertexindex;\n\tint\t\t\t\t\t\t\tvertexcount;\t// > 0: triangles (merged), else a fan of sub->numlines\n};\n'],
+  ['src/rendering/hwrenderer/scene/hw_renderhacks.cpp', '\tnode->vertexindex = CreateOtherPlaneVertices(node->sub, &Level->sectors[sector].floorplane);\n',
+    '\tnode->vertexindex = CreateOtherPlaneVertices(node->sub, &Level->sectors[sector].floorplane);\n\tnode->vertexcount = 0;\n'],
+  ['src/rendering/hwrenderer/scene/hw_renderhacks.cpp', '\tnode->vertexindex = CreateOtherPlaneVertices(node->sub, &Level->sectors[sector].ceilingplane);\n',
+    '\tnode->vertexindex = CreateOtherPlaneVertices(node->sub, &Level->sectors[sector].ceilingplane);\n\tnode->vertexcount = 0;\n'],
+  ['src/rendering/hwrenderer/scene/hw_renderhacks.cpp', 'void HWDrawInfo::DispatchRenderHacks()\n{\n',
+    'void PV_MergeOtherPlanes(HWDrawInfo* di);\nvoid HWDrawInfo::DispatchRenderHacks()\n{\n\tPV_MergeOtherPlanes(this);\n'],
+  ['src/rendering/hwrenderer/scene/hw_flats.cpp', '        state.Draw(DT_TriangleFan,node->vertexindex, num);\n',
+    '        if (node->vertexcount > 0) state.Draw(DT_Triangles, node->vertexindex, node->vertexcount);\n        else state.Draw(DT_TriangleFan,node->vertexindex, num);\n'],
   // tests can hold the render clock (pv_freezetime: animated textures, warping, sky scrolling)
   ['src/d_main.cpp', 'void D_Display ()\n', 'uint64_t PV_FrameTime(uint64_t now);\nvoid D_Display ()\n'],
   ['src/d_main.cpp', '\tscreen->FrameTime = I_msTimeFS();\n\tTexAnim.UpdateAnimations(screen->FrameTime);\n',
