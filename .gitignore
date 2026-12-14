@@ -4,4 +4,4 @@ __pycache__/
 venv/
 CLAUDE.md
 build/
-site/engine-prof/
+site/engine-prof*/

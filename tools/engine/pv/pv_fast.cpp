@@ -26,6 +26,7 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <cfloat>
 #include <climits>
@@ -62,6 +63,7 @@
 #include "gles_renderstate.h"
 #include "hwrenderer/scene/hw_fakeflat.h"
 #include "hwrenderer/scene/hw_drawstructs.h"
+#include "m_random.h"
 #include "hwrenderer/scene/hw_drawinfo.h"
 #include "hwrenderer/scene/hw_walldispatcher.h"
 #include "hwrenderer/scene/hw_lighting.h"
@@ -980,6 +982,13 @@ struct CullData
 	std::vector<uint8_t> leafInf;		// per subsector: in an area HWDrawInfo::HandleHackedSubsectors walks through
 	std::vector<uint8_t> leafDirty;
 	std::vector<int> dirtyLeaves;
+	// per seg: the parts of its side's occluding quads along it (lowest top, highest
+	// bottom), computed when the side's occluders were last collected (sideVer)
+	std::vector<uint32_t> sideVer;		// per side, bumped by CollectSideOcc
+	std::vector<uint32_t> segOccVer;	// per seg: the sideVer its entries are for
+	std::vector<uint8_t> segOccN;
+	struct SegOcc { float zt, zb; uint8_t grounded; };
+	std::vector<SegOcc> segOcc;			// OCCQ per seg
 	int infLeaves = 0, holeLeaves = 0, hackLeaves = 0, occSides = 0;
 	bool sectorsChanged = false;
 };
@@ -993,6 +1002,8 @@ static void CollectSideOcc(int s, HWMeshHelper& mh, const PieceSet& ps)
 {
 	if (s < 0 || (size_t)s >= C.side.size()) return;
 	SideOcc& o = C.side[s];
+	if (C.sideVer.size() != C.side.size()) C.sideVer.assign(C.side.size(), 1);
+	C.sideVer[s]++;
 	o.nq = 0; o.fog = ps.fog; o.lower = 0;
 	o.zlo = CULL_BIG; o.zhi = -CULL_BIG;
 	for (auto& v : ps.v) CullGrow(o.zlo, o.zhi, v.z);
@@ -1048,6 +1059,9 @@ static bool CullPlane(sector_t* sec, int h, bool& opaque)
 	opaque = !(alpha < 1.f - FLT_EPSILON);	// FlatToPiece: PASS_OPAQUE (additive needs alpha < 1)
 	return true;
 }
+
+static void SkipLeafUpdate(int subi);
+static void SkipRecountAll();
 
 static void ComputeLeaf(int i)
 {
@@ -1213,6 +1227,10 @@ static void BuildCull(FLevelLocals* Level)
 	C.leaf.assign(nsub, CullBox{});
 	C.node.assign(nn, CullBox{});
 	C.segHole.assign(Level->segs.Size(), 0);
+	C.segOccVer.assign(Level->segs.Size(), 0);
+	C.segOccN.assign(Level->segs.Size(), 0);
+	C.segOcc.resize((size_t)Level->segs.Size() * OCCQ);
+	if (C.sideVer.size() != C.side.size()) C.sideVer.assign(C.side.size(), 1);
 	C.leafInf.assign(nsub, 0);
 	C.leafDirty.assign(nsub, 0);
 	C.dirtyLeaves.clear();
@@ -1271,6 +1289,7 @@ static void CullRefresh()
 		ComputeLeaf(i);
 		C.leafDirty[i] = 0;
 		if (memcmp(&before, &C.leaf[i], sizeof(CullBox))) changed = true;
+		if (before.inf != C.leaf[i].inf) SkipLeafUpdate(i);
 	}
 	C.dirtyLeaves.clear();
 	if (changed && !C.node.empty()) CullAggregate(C.level->HeadNode());
@@ -1283,7 +1302,9 @@ static void RefreshOwner(int owner, HWWallDispatcher& disp)
 {
 	BuildOwner(owner, scratch, scratchMesh, disp);
 	CullOwnerChanged(owner, scratchMesh, scratch);
+	const uint8_t wasTrans = B.transOwner[owner];
 	B.transOwner[owner] = HasTranslucent(scratch);	// sides: the walk's lists are rebuilt after this
+	if (owner >= B.nsides && B.transOwner[owner] != wasTrans) SkipRecountAll();	// translucent flats: walked in full when hidden
 	B.skyOwner[owner] = HasSky(scratch);
 	if (owner != B.polyOwner && SameShape(owner, scratch))
 	{
@@ -1616,6 +1637,8 @@ static struct PVStats
 	double sprites, checked, walkok, walkchecks, gzwalk, visTris, visOwners, transItems, hackFlats, skyViews, litOwners, litDraws, litSprites, lit, brightSprites;
 	double walk, nodes, subs, secs;
 	double culledTrees, culledSubs, culledThings, occWalls, cullFrames, mergedPlanes;
+	double skipNodes, lightSubs, skipThings;
+	double thingsSeen, cellSkipped, backSkipped, backWrong, hfDirty, hfTrans, hfOther, hfThings, sfSpecial, sfThings, tickAll, tickInterp, tickThink, ticks;
 } pvs;
 
 //==========================================================================
@@ -1778,6 +1801,7 @@ static void UpdateAnims()
 
 static void WalkSideChanged(side_t* side);
 static void BuildWalk(FLevelLocals* Level);
+static const int* SegSides(const subsector_t* sub);	// per seg of the subsector: its side, -1 for none
 
 //==========================================================================
 //
@@ -1844,9 +1868,9 @@ static void ProcessFlats(HWDrawInfo* di, subsector_t* sub, sector_t* fakesector)
 // seg at a time); hidden ones fail the depth test. Flats as in DoSubsector.
 static void MarkSubsector(HWDrawInfo* di, subsector_t* sub, sector_t* sector, sector_t* fakesector)
 {
-	seg_t* seg = sub->firstline;
-	for (int n = sub->numlines; n--; seg++)
-		if (seg->sidedef && !(seg->sidedef->Flags & WALLF_POLYOBJ)) MarkVisible(seg->sidedef->Index());
+	const int* ss = SegSides(sub);
+	for (int n = sub->numlines; n--; ss++)
+		if (*ss >= 0) MarkVisible(*ss);
 	// HWDrawInfo::DoSubsector's flats block. Static planes are drawn from the
 	// level geometry; GZDoom still gets everything else it does here: the
 	// section and subsector flags, translucent planes, open sector hacks and
@@ -2725,10 +2749,162 @@ struct WalkData
 	std::vector<uint32_t> list;		// per subsector, from its first seg: segs that still matter (index | action)
 	std::vector<uint16_t> count;	// per subsector: list length
 	std::vector<uint8_t> dirty;		// per subsector: rebuild the list before use
+	std::vector<double> segXY;		// per seg: v1 and v2 (x, y, x, y), for tests that need no seg_t
+	std::vector<int> segSide;		// per seg: its side's index, -1 for none or a polyobject's
 };
 static WalkData W;
 
 static inline int SegIndex(const seg_t* seg) { return int(seg - &W.level->segs[0]); }
+static const int* SegSides(const subsector_t* sub) { return &W.segSide[SegIndex(sub->firstline)]; }
+
+// ---------------------------------------------------------------------------
+// Walking hidden parts lightly
+//
+// A node the culling hides is still walked by GZDoom's rules, for what the
+// walk decides besides drawing. Once its lines and sectors are on the automap,
+// little of that is left: the clipper ranges of its closed walls, the automap
+// marks still to make, the sky check, particles, the sides processed even when
+// hidden (missing textures, translucent walls), and the things of the sectors
+// it reaches. SkipHidden walks such a node lightly: the same traversal (same
+// order, same clipper calls), but only into the subsectors that still have one
+// of those (counted per node), and without reaching their sectors. That is
+// allowed when every thing touching a sector of the node that the walk has not
+// reached yet is hidden (ThingsHidden: one box per sector around its things,
+// over their positions between two tics): GZDoom would only make sprites of
+// them that cannot be seen. Where the walk reaches those sectors later, their
+// things are processed there, as before.
+// Walked in full instead: subsectors that are never hidden (C.leaf inf), with
+// polyobjects or translucent flats (HiddenSubsector), or whose list of segs is
+// out of date.
+// ---------------------------------------------------------------------------
+
+CVAR(Bool, pv_cullskip, true, 0)
+CVAR(Bool, pv_backcheck, false, 0)	// WalkList: check each seg found seen from behind against its clip angles
+
+struct ThingCell
+{
+	float x1, y1, x2, y2, zbot, ztop;
+	int first, count;
+	int frame, ver;
+	uint8_t hidden;
+};
+
+struct SecThings
+{
+	int stamp = INT_MIN, frame = -1, ver = -1;	// box: gametic; result: walk and horizon
+	uint8_t never = 0, empty = 1, hidden = 0;
+	float x1 = 0, y1 = 0, x2 = 0, y2 = 0, zbot = 0, ztop = 0;
+	// a sector with many things: by position, in cells with their own boxes
+	std::vector<ThingCell> cells;
+	std::vector<std::pair<int, AActor*>> ents;	// (place in the sector's list, thing): never culled ones first, then by cell
+	int nalways = 0;
+};
+
+struct SkipData
+{
+	FLevelLocals* level = nullptr;
+	std::vector<int> nodeParent, leafParent;		// parent node (-1: none)
+	std::vector<int> lo, hi;						// per node: its subsectors' positions in a depth first order
+	std::vector<int> dfs;							// per subsector: that position
+	std::vector<int> secFirst, secCount, secList;	// per node: the sectors of its subsectors
+	std::vector<int> special, interest, sky;		// per node: subsectors walked in full / with something to do / with sky sides
+	std::vector<uint8_t> leafBits;				// per subsector: 1 special, 2 something to do, 4 sky sides
+	std::vector<SecThings> things;				// per sector
+	std::vector<int> skipStamp;					// per sector: validcount of the walk that did not reach it (pv_walkcheck)
+	std::vector<int> part;						// this frame: positions of subsectors with particles, sorted
+	int npos = 0, frame = 0, horizon = 0;		// horizon: bumped when the culling heights went up
+	bool on = false;
+};
+static SkipData SK;
+
+static uint8_t SkipLeafBits(int subi)
+{
+	if (W.dirty[subi]) return 1 | 2 | 4;
+	subsector_t* sub = &W.level->subsectors[subi];
+	uint8_t bits = 0;
+	if (sub->polys != nullptr || C.level != W.level || C.leaf.size() != W.count.size() || C.leaf[subi].inf) bits |= 1;
+	else if (sub->render_sector != nullptr && B.transOwner[SectorOwner(sub->render_sector->Index())]) bits |= 1;
+	if (sub->sector != nullptr && !(sub->sector->MoreFlags & SECMF_DRAWN)) bits |= 2;
+	const uint32_t* e = &W.list[SegIndex(sub->firstline)];
+	for (int n = W.count[subi]; n--; e++)
+	{
+		if ((*e & WA_MASK) != WA_NONE) bits |= 2;	// clipper ranges, automap marks, sides processed in full
+		if (*e & WA_SKY) bits |= 4;
+	}
+	return bits;
+}
+
+static void SkipLeafUpdate(int subi)
+{
+	if (SK.level != W.level || SK.leafBits.empty()) return;
+	const uint8_t nb = SkipLeafBits(subi), ob = SK.leafBits[subi];
+	if (nb == ob) return;
+	SK.leafBits[subi] = nb;
+	const int ds = (nb & 1) - (ob & 1), di = ((nb >> 1) & 1) - ((ob >> 1) & 1), dk = ((nb >> 2) & 1) - ((ob >> 2) & 1);
+	for (int n = SK.leafParent[subi]; n >= 0; n = SK.nodeParent[n]) { SK.special[n] += ds; SK.interest[n] += di; SK.sky[n] += dk; }
+}
+
+static void SkipRecountAll()
+{
+	if (SK.level != W.level || SK.leafBits.empty()) return;
+	std::fill(SK.special.begin(), SK.special.end(), 0);
+	std::fill(SK.interest.begin(), SK.interest.end(), 0);
+	std::fill(SK.sky.begin(), SK.sky.end(), 0);
+	for (int i = 0; i < (int)SK.leafBits.size(); i++)
+	{
+		const uint8_t b = SK.leafBits[i] = SkipLeafBits(i);
+		for (int n = SK.leafParent[i]; n >= 0; n = SK.nodeParent[n]) { SK.special[n] += b & 1; SK.interest[n] += (b >> 1) & 1; SK.sky[n] += (b >> 2) & 1; }
+	}
+}
+
+// a sector the walk put on the automap: its subsectors may have nothing left to do
+static void SkipSectorDrawn(sector_t* sec)
+{
+	for (int k = 0; k < sec->subsectorcount; k++) SkipLeafUpdate(sec->subsectors[k]->Index());
+}
+
+static std::vector<int> SkipBuildNode(void* node, int parent)
+{
+	if ((size_t)node & 1)
+	{
+		subsector_t* sub = (subsector_t*)((uint8_t*)node - 1);
+		SK.leafParent[sub->Index()] = parent;
+		SK.dfs[sub->Index()] = SK.npos++;
+		std::vector<int> v;
+		if (sub->sector) v.push_back(sub->sector->Index());
+		return v;
+	}
+	node_t* bsp = (node_t*)node;
+	const int ni = bsp->Index();
+	SK.nodeParent[ni] = parent;
+	SK.lo[ni] = SK.npos;
+	std::vector<int> a = SkipBuildNode(bsp->children[0], ni), b = SkipBuildNode(bsp->children[1], ni);
+	SK.hi[ni] = SK.npos;
+	std::vector<int> m;
+	m.reserve(a.size() + b.size());
+	std::set_union(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(m));
+	SK.secFirst[ni] = (int)SK.secList.size();
+	SK.secCount[ni] = (int)m.size();
+	SK.secList.insert(SK.secList.end(), m.begin(), m.end());
+	return m;
+}
+
+static void BuildSkip(FLevelLocals* Level)
+{
+	SK = SkipData();
+	const unsigned nn = Level->nodes.Size(), ns = Level->subsectors.Size();
+	if (nn == 0) return;
+	SK.level = Level;
+	SK.nodeParent.assign(nn, -1); SK.leafParent.assign(ns, -1);
+	SK.lo.assign(nn, 0); SK.hi.assign(nn, 0); SK.dfs.assign(ns, 0);
+	SK.secFirst.assign(nn, 0); SK.secCount.assign(nn, 0);
+	SK.special.assign(nn, 0); SK.interest.assign(nn, 0); SK.sky.assign(nn, 0);
+	SK.leafBits.assign(ns, 0);
+	SK.things.assign(Level->sectors.Size(), SecThings());
+	SK.skipStamp.assign(Level->sectors.Size(), INT_MIN);
+	SkipBuildNode(Level->HeadNode(), -1);
+	SkipRecountAll();
+}
 
 static void ClassifySeg(int si)
 {
@@ -2775,7 +2951,17 @@ static void BuildWalk(FLevelLocals* Level)
 	W.list.resize(ns);
 	W.count.assign(nsub, 0);
 	W.dirty.assign(nsub, 1);
+	W.segXY.resize(4 * (size_t)ns);
+	W.segSide.resize(ns);
+	for (unsigned i = 0; i < ns; i++)
+	{
+		const seg_t& sg = Level->segs[i];
+		W.segXY[4 * i] = sg.v1->fX(); W.segXY[4 * i + 1] = sg.v1->fY();
+		W.segXY[4 * i + 2] = sg.v2->fX(); W.segXY[4 * i + 3] = sg.v2->fY();
+		W.segSide[i] = (sg.sidedef == nullptr || (sg.sidedef->Flags & WALLF_POLYOBJ)) ? -1 : sg.sidedef->Index();
+	}
 	for (unsigned i = 0; i < ns; i++) ClassifySeg(i);
+	BuildSkip(Level);
 }
 
 // a side's textures, its sectors' planes or its decals changed
@@ -2788,7 +2974,11 @@ static void WalkSideChanged(side_t* side)
 		int si = SegIndex(seg);
 		if (si < 0 || si >= (int)W.kind.size()) continue;
 		ClassifySeg(si);
-		if (seg->Subsector) W.dirty[seg->Subsector->Index()] = 1;
+		if (seg->Subsector)
+		{
+			W.dirty[seg->Subsector->Index()] = 1;
+			SkipLeafUpdate(seg->Subsector->Index());
+		}
 	}
 }
 
@@ -2837,6 +3027,7 @@ static void RebuildList(subsector_t* sub, int subi)
 	}
 	W.count[subi] = (uint16_t)n;
 	W.dirty[subi] = 0;
+	SkipLeafUpdate(subi);
 }
 
 // ---------------------------------------------------------------------------
@@ -3112,6 +3303,7 @@ static void CullWall(const DVector2& v1, const DVector2& v2, float zt, float zb,
 		}
 		CullJoin(kE, dirty);
 	}
+	if (dirty) SK.horizon++;
 	for (int bb = 0; dirty; bb++, dirty >>= 1) if (dirty & 1) CullBlock(bb);
 }
 
@@ -3253,46 +3445,61 @@ static bool CullHiddenTest(void* node, float& zlo, float& zhi, float& ztop)
 	return CullBelow(b.x1, b.y1, b.x2, b.y2, ztop, false);
 }
 
+// the part of each occluding quad of side s along seg si (it must cover the seg)
+static void ComputeSegOcc(int si, int s)
+{
+	const SideOcc& o = C.side[s];
+	const double* L = &W.segXY[4 * (size_t)si];
+	int n = 0;
+	for (int i = 0; i < o.nq; i++)
+	{
+		const OccQuad& q = o.q[i];
+		// the part of the wall along this seg, its lowest top and highest bottom
+		const double lx = q.x2 - q.x1, ly = q.y2 - q.y1, ll = lx * lx + ly * ly;
+		if (!(ll > 0)) continue;
+		const double sa = ((L[0] - q.x1) * lx + (L[1] - q.y1) * ly) / ll, sc = ((L[2] - q.x1) * lx + (L[3] - q.y1) * ly) / ll;
+		const double tol = 0.01 / sqrt(ll);
+		if (sa < -tol || sa > 1 + tol || sc < -tol || sc > 1 + tol) continue;
+		const double sa1 = clamp(sa, 0., 1.), sc1 = clamp(sc, 0., 1.);
+		const float zt = (float)std::min(q.zt1 + sa1 * (q.zt2 - q.zt1), q.zt1 + sc1 * (q.zt2 - q.zt1));
+		const float zb = (float)std::max(q.zb1 + sa1 * (q.zb2 - q.zb1), q.zb1 + sc1 * (q.zb2 - q.zb1));
+		if (zt > zb) C.segOcc[(size_t)si * OCCQ + n++] = { zt, zb, q.grounded };
+	}
+	C.segOccN[si] = (uint8_t)n;
+	C.segOccVer[si] = C.sideVer[s];
+}
+
 // a subsector the walk finished: its holes, then its walls
 static void CullLeafWalls(subsector_t* sub)
 {
-	auto Level = C.level;
 	const CullBox& b = C.leaf[sub->Index()];
 	if (b.hole) CullMarkHoles(b.x1, b.y1, b.x2, b.y2);
-	seg_t* seg = sub->firstline;
-	const int first = int(seg - &Level->segs[0]);
-	for (uint32_t n = 0; n < sub->numlines; n++, seg++)
+	const int first = SegIndex(sub->firstline);
+	const double* L = &W.segXY[4 * (size_t)first];
+	for (uint32_t n = 0; n < sub->numlines; n++)
 	{
 		if (!C.segHole[first + n]) continue;
 		// a hole at a wall: the columns it covers, seen from in front
-		const angle_t aS = CullAngle(seg->v2->fX(), seg->v2->fY()), aE = CullAngle(seg->v1->fX(), seg->v1->fY());
+		const angle_t aS = CullAngle(L[4 * n + 2], L[4 * n + 3]), aE = CullAngle(L[4 * n], L[4 * n + 1]);
 		const uint32_t span = aE - aS;
 		if (span == 0 || span > ANGLE_180) continue;
 		for (int k = aS >> CSHIFT, e = ((aE >> CSHIFT) + 1) & CMASK; k != e; k = (k + 1) & CMASK) CF.hole[k] = 1;
 	}
-	seg = sub->firstline;
-	for (uint32_t n = sub->numlines; n--; seg++)
+	if (C.sideVer.size() != C.side.size()) C.sideVer.assign(C.side.size(), 1);
+	const int* ss = &W.segSide[first];
+	for (uint32_t n = 0; n < sub->numlines; n++)
 	{
-		side_t* side = seg->sidedef;
-		if (side == nullptr || (side->Flags & WALLF_POLYOBJ)) continue;
-		const int s = side->Index();
-		const SideOcc& o = C.side[s];
-		if (o.nq == 0 || IsLit(s)) continue;	// lit: GZDoom draws it only when its own checks pass
-		const DVector2 a = seg->v1->fPos(), c = seg->v2->fPos();
+		const int s = ss[n], si = first + (int)n;
+		if (s < 0) continue;
+		if (C.segOccVer[si] != C.sideVer[s]) ComputeSegOcc(si, s);
+		const int cnt = C.segOccN[si];
+		if (cnt == 0 || IsLit(s)) continue;	// lit: GZDoom draws it only when its own checks pass
+		const DVector2 a(L[4 * n], L[4 * n + 1]), c(L[4 * n + 2], L[4 * n + 3]);
 		cullWho = s;
-		for (int i = 0; i < o.nq; i++)
+		for (int i = 0; i < cnt; i++)
 		{
-			const OccQuad& q = o.q[i];
-			// the part of the wall along this seg (it must cover the seg), its lowest top and highest bottom
-			const double lx = q.x2 - q.x1, ly = q.y2 - q.y1, ll = lx * lx + ly * ly;
-			if (!(ll > 0)) continue;
-			const double sa = ((a.X - q.x1) * lx + (a.Y - q.y1) * ly) / ll, sc = ((c.X - q.x1) * lx + (c.Y - q.y1) * ly) / ll;
-			const double tol = 0.01 / sqrt(ll);
-			if (sa < -tol || sa > 1 + tol || sc < -tol || sc > 1 + tol) continue;
-			const double sa1 = clamp(sa, 0., 1.), sc1 = clamp(sc, 0., 1.);
-			const float zt = (float)std::min(q.zt1 + sa1 * (q.zt2 - q.zt1), q.zt1 + sc1 * (q.zt2 - q.zt1));
-			const float zb = (float)std::max(q.zb1 + sa1 * (q.zb2 - q.zb1), q.zb1 + sc1 * (q.zb2 - q.zb1));
-			if (zt > zb) CullWall(a, c, zt, zb, q.grounded);
+			const auto& so = C.segOcc[(size_t)si * OCCQ + i];
+			CullWall(a, c, so.zt, so.zb, so.grounded);
 		}
 	}
 }
@@ -3348,6 +3555,44 @@ static void CullColumnsReport(float x1, float y1, float x2, float y2, float zbot
 }
 
 // the lines between the last frame's eye and a point, with the sectors and walls there
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+CCMD(pv_actorlayout)
+{
+	Printf("pv_actorlayout: sizeof(AActor) %d\n", (int)sizeof(AActor));
+#define F(f) Printf("  %-26s %5d (line %d)\n", #f, (int)offsetof(AActor, f), (int)(offsetof(AActor, f) / 64));
+	F(ObjectFlags) F(__Pos) F(Prev) F(Angles) F(PrevAngles) F(Sector) F(PrevPortalGroup) F(player) F(PrevFOV) F(CameraFOV)
+	F(flags) F(flags2) F(flags3) F(flags4) F(flags5) F(flags6) F(flags7) F(flags8) F(flags9) F(effects) F(fountaincolor)
+	F(alternative) F(freezetics) F(state) F(tics) F(Inventory) F(PoisonDurationReceived) F(Vel) F(floorz) F(floorsector) F(Level) F(MaxSlopeSteepness)
+	F(BlockingMobj) F(MovementBlockingLine) F(Blocking3DFloor) F(BlockingFloor) F(BlockingCeiling) F(waterlevel) F(waterdepth) F(boomwaterlevel) F(OldRenderPos)
+	F(sprite) F(frame) F(picnum) F(Scale) F(radius) F(renderradius) F(SpriteOffset) F(WorldOffset) F(renderflags) F(hasmodel) F(validcount) F(touching_sectorlist)
+#undef F
+}
+#pragma clang diagnostic pop
+
+CCMD(pv_bigsectors)
+{
+	auto Level = primaryLevel;
+	std::vector<std::pair<int, int>> v;
+	for (unsigned i = 0; i < Level->sectors.Size(); i++)
+	{
+		int n = 0;
+		for (auto p = Level->sectors[i].touching_renderthings; p; p = p->m_snext) n++;
+		if (n) v.push_back({ n, (int)i });
+	}
+	std::sort(v.rbegin(), v.rend());
+	int total = 0;
+	for (auto& e : v) total += e.first;
+	Printf("pv_bigsectors: %d sectors have things, %d entries\n", (int)v.size(), total);
+	for (int k = 0; k < (int)v.size() && k < 12; k++)
+	{
+		sector_t& s = Level->sectors[v[k].second];
+		double x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+		for (auto l : s.Lines) { for (auto vx : { l->v1, l->v2 }) { x1 = std::min(x1, vx->fX()); x2 = std::max(x2, vx->fX()); y1 = std::min(y1, vx->fY()); y2 = std::max(y2, vx->fY()); } }
+		Printf("  sector %d: %d things, %d subsectors, box %.0f..%.0f x %.0f..%.0f\n", v[k].second, v[k].first, s.subsectorcount, x1, x2, y1, y2);
+	}
+}
+
 CCMD(pv_raytrace)
 {
 	if (argv.argc() < 3 || C.level == nullptr) { Printf("pv_raytrace x y [z]: the lines between the eye and a point (z: the ray's height there)\n"); return; }
@@ -3524,6 +3769,417 @@ static void WalkPolyNode(HWDrawInfo* di, void* node, subsector_t* parent, sector
 		if (line->linedef) WalkLine(di, line, parent, currentsector);
 }
 
+// The segs of a subsector that still matter (HWDrawInfo::AddLines): true when
+// one of them changed what the list holds (automap marks)
+static inline bool WalkList(HWDrawInfo* di, subsector_t* sub, int subi, sector_t* fakesector, bool hidden)
+{
+	auto Level = di->Level;
+	auto& clipper = *di->mClipper;
+	const uint32_t* e = &W.list[SegIndex(sub->firstline)];
+	bool changed = false;
+	// AddLine stops at once for a seg seen from behind (its clip angles span less
+	// than half a turn the wrong way): that is found from the seg's line, without
+	// its seg_t and vertices. Only where the angle between the two vertices is
+	// clearly away from 0 and 180 degrees (sine above 1e-6; the pseudo angles are
+	// exact to some 3e-9 radians), so it agrees with the clip angles.
+	const bool backTest = !clipper.amRadar && !di->Viewpoint.IsOrtho();
+	const double vx = di->Viewpoint.Pos.X, vy = di->Viewpoint.Pos.Y;
+	for (int n = W.count[subi]; n--; e++)
+	{
+		uint32_t a = *e & WA_MASK;
+		const int si = *e & WS_MASK;
+		if (a == WA_FULL) { WalkLine(di, &Level->segs[si], sub, fakesector, hidden); continue; }
+		// a mark another seg of the subsector made already: out of date, the list is
+		// rebuilt without it
+		if (a == WA_MINI && (sub->flags & SSECMF_DRAWN)) { changed = true; continue; }
+		if (backTest)
+		{
+			const double* L = &W.segXY[4 * si];
+			const double ax = L[0] - vx, ay = L[1] - vy, bx = L[2] - vx, by = L[3] - vy;
+			const double cr = ax * by - ay * bx;
+			if (cr > 0 && cr * cr > 1e-12 * (ax * ax + ay * ay) * (bx * bx + by * by))
+			{
+				pvs.backSkipped++;
+				if (pv_backcheck)
+				{
+					seg_t* sg = &Level->segs[si];
+					if (!(clipper.GetClipAngle(sg->v2) - clipper.GetClipAngle(sg->v1) < ANGLE_180)) pvs.backWrong++;
+				}
+				continue;
+			}
+		}
+		seg_t* seg = &Level->segs[si];
+		// a mark another seg of the line made already: as above
+		if ((a == WA_MARK || a == WA_ADDMARK) && (seg->linedef->flags & ML_MAPPED))
+		{
+			changed = true;
+			a = a == WA_MARK ? WA_NONE : WA_ADD;
+			if (a == WA_NONE && !(*e & WA_SKY)) continue;
+		}
+		angle_t startAngle = clipper.GetClipAngle(seg->v2);
+		angle_t endAngle = clipper.GetClipAngle(seg->v1);
+		if (startAngle - endAngle < ANGLE_180) continue;
+		// AddLine processes the side when this passes (before its own clip range goes in)
+		if ((*e & WA_SKY) && !frameSky && clipper.SafeCheckRange(startAngle, endAngle)) frameSky = true;
+		switch (a)
+		{
+		case WA_ADD:
+			clipper.SafeAddClipRange(startAngle, endAngle);	// a no-op where already covered
+			break;
+		case WA_ADDMARK:
+			if (clipper.SafeCheckRange(startAngle, endAngle))
+			{
+				clipper.SafeAddClipRange(startAngle, endAngle);
+				seg->linedef->flags |= ML_MAPPED;
+				changed = true;
+			}
+			break;
+		case WA_MARK:
+			if (clipper.SafeCheckRange(startAngle, endAngle))
+			{
+				seg->linedef->flags |= ML_MAPPED;
+				changed = true;
+			}
+			break;
+		case WA_MINI:
+			if (clipper.SafeCheckRange(startAngle, endAngle) && (!r_radarclipper || (Level->flags3 & LEVEL3_NOFOGOFWAR)))
+			{
+				sub->flags |= SSECMF_DRAWN;
+				changed = true;
+			}
+			break;
+		}
+	}
+	return changed;
+}
+
+// Things touching a sector, as PV_BspThing and CullThing see them: a box
+// around all of them, over their positions from the last tic to this one
+// (sprites are drawn in between), up to the highest top any can have. Kept for
+// the tic. A sector with many things also gets cells, by position.
+
+struct TBox { double x1, y1, x2, y2, zb, zt; };
+
+// what CullThing can be given for a thing until the next tic; false: never culled
+static bool ThingBox(AActor* thing, TBox& b)
+{
+	if (thing->hasmodel || (thing->flags & MF_MISSILE)) return false;
+	const float reach = thing->picnum.isValid() ? TextureReach(thing->picnum) : SpriteReach(thing->sprite);
+	if (reach < 0.f) return false;
+	const double sc = std::max(fabs(thing->Scale.X), fabs(thing->Scale.Y));
+	const double r = std::max(thing->radius, thing->renderradius) + reach * sc
+		+ fabs(thing->SpriteOffset.X) + fabs(thing->SpriteOffset.Y)
+		+ fabs(thing->WorldOffset.X) + fabs(thing->WorldOffset.Y) + fabs(thing->WorldOffset.Z) + 32.0;
+	const double rz = 2.0 * reach * sc + fabs(thing->SpriteOffset.Y) + fabs(thing->WorldOffset.Z) + 32.0;
+	const double rh = r + reach * sc;
+	const DVector3 q = thing->Pos(), p = (thing->renderflags & RF_DONTINTERPOLATE) ? q : thing->Prev;
+	b.x1 = std::min(p.X, q.X) - rh; b.x2 = std::max(p.X, q.X) + rh;
+	b.y1 = std::min(p.Y, q.Y) - rh; b.y2 = std::max(p.Y, q.Y) + rh;
+	b.zt = std::max(std::max(p.Z, q.Z), thing->floorz) + rz;
+	b.zb = std::min(std::min(p.Z, q.Z), thing->floorz) - rz;
+	return true;
+}
+
+static constexpr int CELL_THINGS = 24;	// sectors with this many things get cells
+
+double PV_Now() { return emscripten_get_now(); }
+
+// pv_tickcheck 1: AActor::Tick runs its full code for the actors PV_AtRest would
+// let skip part of it (build.mjs), and what that code leaves must be what
+// PV_RestApply gives: the whole actor, byte for byte, and the random number
+// generators untouched
+int pvTickCheck = 0, pvTickArmed = 0;
+static struct { int done, bad, rng, reported; } pvTC;
+
+// FRandom keeps its list of generators private (and sums no seeds in this
+// version): an explicit instantiation may name private members
+template <typename Tag, typename Tag::type M> struct PVRob { friend typename Tag::type PVGet(Tag) { return M; } };
+struct PVRngList { typedef FRandom** type; friend type PVGet(PVRngList); };
+struct PVRngCList { typedef FRandom** type; friend type PVGet(PVRngCList); };
+struct PVRngNext { typedef FRandom* FRandom::* type; friend type PVGet(PVRngNext); };
+template struct PVRob<PVRngList, &FRandom::RNGList>;
+template struct PVRob<PVRngCList, &FRandom::CRNGList>;
+template struct PVRob<PVRngNext, &FRandom::Next>;
+
+uint32_t PV_SumSeeds()
+{
+	uint32_t s = 0;
+	FRandom* FRandom::* next = PVGet(PVRngNext());
+	for (FRandom* r = *PVGet(PVRngList()); r != nullptr; r = r->*next) s = s * 31 + (uint32_t)r->Seed();
+	for (FRandom* r = *PVGet(PVRngCList()); r != nullptr; r = r->*next) s = s * 31 + (uint32_t)r->Seed();
+	return s;
+}
+
+void PV_TickCheckDone(AActor* a, const uint8_t* expect, uint32_t seeds)
+{
+	pvTC.done++;
+	const bool rng = PV_SumSeeds() != seeds;
+	const uint8_t* now = (const uint8_t*)a;
+	int first = -1, last = -1;
+	for (int i = 0; i < (int)sizeof(AActor); i++)
+		if (now[i] != expect[i]) { if (first < 0) first = i; last = i; }
+	if (rng) pvTC.rng++;
+	if (first >= 0) pvTC.bad++;
+	if ((rng || first >= 0) && pvTC.reported < 12)
+	{
+		pvTC.reported++;
+		Printf("pv_tickcheck: %s at %.0f %.0f %.0f:%s%s bytes %d..%d differ\n", a->GetClass()->TypeName.GetChars(), a->X(), a->Y(), a->Z(),
+			rng ? " random numbers used," : "", first >= 0 ? "" : " no", first, last);
+	}
+}
+
+CCMD(pv_tickcheck)
+{
+	if (argv.argc() > 1)
+	{
+		pvTickCheck = atoi(argv[1]);
+		if (pvTickCheck) { pvTC = {}; pvTickArmed = 0; }
+	}
+	Printf("pv_tickcheck %s: %d actor tics checked (%d did not reach the end of that part), %d differ, %d used random numbers\n",
+		pvTickCheck ? "on" : "off", pvTC.done, pvTickArmed - pvTC.done, pvTC.bad, pvTC.rng);
+}
+void PV_TickPart(int part, double ms)
+{
+	if (part == 0) { pvs.tickAll += ms; pvs.ticks++; }
+	else if (part == 1) pvs.tickInterp += ms;
+	else pvs.tickThink += ms;
+}
+
+static void SecThingsBound(sector_t* s, SecThings& t)
+{
+	static std::vector<TBox> boxes;
+	static std::vector<std::pair<int, AActor*>> list;
+	static std::vector<uint8_t> ok;
+	static std::vector<int> cellOf, fill;
+	boxes.clear(); list.clear(); ok.clear();
+	t.stamp = gametic;
+	t.never = 0; t.empty = 1;
+	t.cells.clear(); t.ents.clear(); t.nalways = 0;
+	TBox all = { DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX, DBL_MAX, -DBL_MAX };
+	int i = 0;
+	for (auto p = s->touching_renderthings; p != nullptr; p = p->m_snext, i++)
+	{
+		TBox b;
+		const bool c = ThingBox(p->m_thing, b);
+		list.push_back({ i, p->m_thing }); boxes.push_back(b); ok.push_back(c);
+		if (!c) { t.never = 1; continue; }
+		all.x1 = std::min(all.x1, b.x1); all.y1 = std::min(all.y1, b.y1); all.x2 = std::max(all.x2, b.x2); all.y2 = std::max(all.y2, b.y2);
+		all.zb = std::min(all.zb, b.zb); all.zt = std::max(all.zt, b.zt);
+		t.empty = 0;
+	}
+	// a unit more than any box CullThing makes of them (float rounding)
+	auto store = [](const TBox& b, float& x1, float& y1, float& x2, float& y2, float& zb, float& zt)
+	{
+		x1 = float(b.x1) - 1.f; y1 = float(b.y1) - 1.f; x2 = float(b.x2) + 1.f; y2 = float(b.y2) + 1.f; zb = float(b.zb) - 1.f; zt = float(b.zt) + 1.f;
+	};
+	if (!t.empty) store(all, t.x1, t.y1, t.x2, t.y2, t.zbot, t.ztop);
+	const int n = (int)list.size();
+	if (n < CELL_THINGS || t.empty) return;
+	// a grid over the things' centers, about 16 things a cell
+	double cx1 = DBL_MAX, cy1 = DBL_MAX, cx2 = -DBL_MAX, cy2 = -DBL_MAX;
+	for (int k = 0; k < n; k++)
+	{
+		if (!ok[k]) continue;
+		const double x = 0.5 * (boxes[k].x1 + boxes[k].x2), y = 0.5 * (boxes[k].y1 + boxes[k].y2);
+		cx1 = std::min(cx1, x); cx2 = std::max(cx2, x); cy1 = std::min(cy1, y); cy2 = std::max(cy2, y);
+	}
+	const double w = std::max(cx2 - cx1, 1.0), h = std::max(cy2 - cy1, 1.0);
+	const double cell = std::max(256.0, sqrt(w * h / std::max(4.0, n / 16.0)));
+	const int gx = std::min(64, int(w / cell) + 1), gy = std::min(64, int(h / cell) + 1);
+	cellOf.assign(n, -1);
+	fill.assign(gx * gy, 0);
+	for (int k = 0; k < n; k++)
+	{
+		if (!ok[k]) { t.nalways++; continue; }
+		const int ix = std::min(gx - 1, int((0.5 * (boxes[k].x1 + boxes[k].x2) - cx1) / cell));
+		const int iy = std::min(gy - 1, int((0.5 * (boxes[k].y1 + boxes[k].y2) - cy1) / cell));
+		cellOf[k] = iy * gx + ix;
+		fill[cellOf[k]]++;
+	}
+	t.ents.resize(n);
+	int a = 0;
+	for (int k = 0; k < n; k++) if (!ok[k]) t.ents[a++] = list[k];
+	std::vector<int> at(gx * gy);
+	for (int c = 0; c < gx * gy; c++)
+	{
+		at[c] = a;
+		if (fill[c] == 0) continue;
+		ThingCell tc;
+		tc.first = a; tc.count = fill[c]; tc.frame = tc.ver = -1; tc.hidden = 0;
+		t.cells.push_back(tc);
+		a += fill[c];
+	}
+	std::vector<TBox> cb(gx * gy, TBox{ DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX, DBL_MAX, -DBL_MAX });
+	for (int k = 0; k < n; k++)
+	{
+		const int c = cellOf[k];
+		if (c < 0) continue;
+		t.ents[at[c]++] = list[k];
+		TBox& b = cb[c];
+		b.x1 = std::min(b.x1, boxes[k].x1); b.y1 = std::min(b.y1, boxes[k].y1); b.x2 = std::max(b.x2, boxes[k].x2); b.y2 = std::max(b.y2, boxes[k].y2);
+		b.zb = std::min(b.zb, boxes[k].zb); b.zt = std::max(b.zt, boxes[k].zt);
+	}
+	int ci = 0;
+	for (int c = 0; c < gx * gy; c++)
+		if (fill[c] > 0) { ThingCell& tc = t.cells[ci++]; store(cb[c], tc.x1, tc.y1, tc.x2, tc.y2, tc.zbot, tc.ztop); }
+}
+
+static inline bool BoxHidden(float x1, float y1, float x2, float y2, float zb, float zt)
+{
+	return CullOutside(x1, y1, x2, y2, zb, zt) || CullBelow(x1, y1, x2, y2, zt, true);
+}
+
+static bool CellHidden(ThingCell& c)
+{
+	if (c.frame == SK.frame && c.ver == SK.horizon) return c.hidden;
+	c.frame = SK.frame; c.ver = SK.horizon;
+	return c.hidden = BoxHidden(c.x1, c.y1, c.x2, c.y2, c.zbot, c.ztop);
+}
+
+// would CullThing hide every thing touching the sector, now
+static bool ThingsHidden(sector_t* s)
+{
+	SecThings& t = SK.things[s->Index()];
+	if (t.frame == SK.frame && t.ver == SK.horizon) return t.hidden;
+	if (t.stamp != gametic) SecThingsBound(s, t);
+	bool hidden;
+	if (t.never) hidden = false;
+	else if (t.empty || BoxHidden(t.x1, t.y1, t.x2, t.y2, t.zbot, t.ztop)) hidden = true;
+	else if (t.cells.empty()) hidden = false;
+	else
+	{
+		hidden = true;
+		for (auto& c : t.cells) if (!CellHidden(c)) { hidden = false; break; }
+	}
+	t.frame = SK.frame; t.ver = SK.horizon; t.hidden = hidden;
+	return hidden;
+}
+
+// HWDrawInfo::RenderThings for a sector reached by the walk. A sector with
+// cells gives GZDoom only the things of cells that are not hidden, in the order
+// of its list: the others would only give sprites that cannot be seen.
+static void RenderSectorThings(HWDrawInfo* di, subsector_t* sub, sector_t* sector, sector_t* fakesector)
+{
+	static std::vector<std::pair<int, AActor*>> cand;
+	static std::vector<msecnode_t> chain;
+	if (!SK.on || sector->sectorportal_thinglist != nullptr) { di->RenderThings(sub, fakesector); return; }
+	SecThings& t = SK.things[sector->Index()];
+	if (t.stamp != gametic) SecThingsBound(sector, t);
+	if (t.cells.empty()) { pvs.thingsSeen += t.ents.empty() ? 0 : 0; di->RenderThings(sub, fakesector); return; }
+	cand.clear();
+	cand.insert(cand.end(), t.ents.begin(), t.ents.begin() + t.nalways);
+	for (auto& c : t.cells)
+		if (!CellHidden(c)) cand.insert(cand.end(), t.ents.begin() + c.first, t.ents.begin() + c.first + c.count);
+	pvs.thingsSeen += cand.size();
+	pvs.cellSkipped += t.ents.size() - cand.size();
+	if (cand.empty()) return;
+	std::sort(cand.begin(), cand.end(), [](const std::pair<int, AActor*>& x, const std::pair<int, AActor*>& y) { return x.first < y.first; });
+	chain.resize(cand.size());
+	for (size_t k = 0; k < cand.size(); k++)
+	{
+		chain[k] = msecnode_t();
+		chain[k].m_sector = sector;
+		chain[k].m_thing = cand[k].second;
+		chain[k].m_snext = k + 1 < cand.size() ? &chain[k + 1] : nullptr;
+	}
+	msecnode_t* list = sector->touching_renderthings;
+	sector->touching_renderthings = &chain[0];
+	di->RenderThings(sub, fakesector);
+	sector->touching_renderthings = list;
+}
+
+static inline bool SkipPartIn(int lo, int hi)
+{
+	if (SK.part.empty()) return false;
+	auto it = std::lower_bound(SK.part.begin(), SK.part.end(), lo);
+	return it != SK.part.end() && *it < hi;
+}
+
+// a hidden subsector, lightly: what WalkSubsector does for it, except reaching
+// its sector (its things are hidden, see SkipHidden)
+static void LightLeaf(HWDrawInfo* di, subsector_t* sub)
+{
+	sector_t* sector = sub->sector;
+	if (!sector) return;
+	if (!di->CurrentMapSections[sub->mapsection]) return;
+	if (sub->flags & SSECF_POLYORG) return;
+	if (di->mClipper->IsBlocked()) return;
+	auto Level = di->Level;
+	const int subi = sub->Index();
+	const uint8_t bits = SK.leafBits[subi];
+	const bool particles = gl_render_things && (sub->sprites.Size() > 0 || Level->ParticlesInSubsec[subi] != NO_PARTICLE);
+	if (!(bits & 2) && !((bits & 4) && !frameSky) && !particles) return;
+	pvs.lightSubs++;
+	sector_t* fakesector = (!sector->GetHeightSec() || sector->heightsec == sector) ? sector : hw_FakeFlat(sector, di->in_area, false);
+	if (particles) di->RenderParticles(sub, fakesector);
+	const bool changed = WalkList(di, sub, subi, fakesector, true);
+	if (!(sector->MoreFlags & SECMF_DRAWN))
+	{
+		sector->MoreFlags |= SECMF_DRAWN;
+		SkipSectorDrawn(sector);
+	}
+	if (changed) RebuildList(sub, subi);
+}
+
+static void LightWalk(HWDrawInfo* di, void* node)
+{
+	while (!((size_t)node & 1))
+	{
+		node_t* bsp = (node_t*)node;
+		const int ni = bsp->Index();
+		if (SK.interest[ni] == 0 && (frameSky || SK.sky[ni] == 0) && !SkipPartIn(SK.lo[ni], SK.hi[ni])) return;
+		int side = R_PointOnSide(di->viewx, di->viewy, bsp);
+		LightWalk(di, bsp->children[side]);
+		side ^= 1;
+		if (!di->mClipper->CheckBox(bsp->bbox[side]))
+		{
+			if (!(di->no_renderflags[bsp->Index()] & SSRF_SEEN)) return;
+		}
+		node = bsp->children[side];
+	}
+	LightLeaf(di, (subsector_t*)((uint8_t*)node - 1));
+}
+
+// a hidden node: walk it lightly when that is the same (see above)
+static bool SkipHidden(HWDrawInfo* di, node_t* bsp)
+{
+	if (!SK.on) return false;
+	const int ni = bsp->Index();
+	if (SK.special[ni] != 0) { pvs.sfSpecial++; return false; }
+	auto Level = di->Level;
+	const int* sec = &SK.secList[SK.secFirst[ni]];
+	const int nsec = SK.secCount[ni];
+	if (gl_render_things)
+	{
+		for (int k = 0; k < nsec; k++)
+		{
+			sector_t* s = &Level->sectors[sec[k]];
+			if (s->validcount == validcount || (s->touching_renderthings == nullptr && s->sectorportal_thinglist == nullptr)) continue;
+			if (s->sectorportal_thinglist != nullptr || !ThingsHidden(s)) { pvs.sfThings++; return false; }
+		}
+	}
+	if (pv_walkcheck)
+		for (int k = 0; k < nsec; k++) if (Level->sectors[sec[k]].validcount != validcount) SK.skipStamp[sec[k]] = validcount;
+	pvs.skipNodes++;
+	LightWalk(di, bsp);
+	return true;
+}
+
+static void SkipBegin(HWDrawInfo* di)
+{
+	auto Level = di->Level;
+	SK.on = CF.on && pv_cullskip && SK.level == Level && W.level == Level && !SK.leafBits.empty() && pv_cullmax < 0 && !TD.active && Level->Polyobjects.Size() == 0;
+	if (!SK.on) return;
+	SK.frame++;
+	// subsectors that may have particles or visual thinkers (P_FindParticleSubsectors gave them theirs)
+	SK.part.clear();
+	for (uint16_t i = Level->ActiveParticles; i != NO_PARTICLE; i = Level->Particles[i].tnext)
+		if (Level->Particles[i].subsector != nullptr) SK.part.push_back(SK.dfs[Level->Particles[i].subsector->Index()]);
+	for (auto sp = Level->VisualThinkerHead; sp != nullptr; sp = sp->GetNext())
+		if (sp->PT.subsector != nullptr) SK.part.push_back(SK.dfs[sp->PT.subsector->Index()]);
+	std::sort(SK.part.begin(), SK.part.end());
+}
+
 // HWDrawInfo::DoSubsector + AddLines
 static bool cullHidden = false;		// walking a node that is hidden as a whole
 
@@ -3540,6 +4196,25 @@ static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 	{
 		hidden = cullHidden || CullHidden((uint8_t*)sub + 1);
 		if (hidden) pvs.culledSubs++;
+	}
+	// hidden, nothing to process in full and no things that could be seen: lightly
+	if (hidden && SK.on && !(SK.leafBits[sub->Index()] & 1) && sector->sectorportal_thinglist == nullptr
+		&& (sector->validcount == validcount || sector->touching_renderthings == nullptr || !gl_render_things || ThingsHidden(sector)))
+	{
+		if (pv_walkcheck && sector->validcount != validcount) SK.skipStamp[sector->Index()] = validcount;
+		LightLeaf(di, sub);
+		return;
+	}
+	if (hidden && SK.on)
+	{
+		const int si = sub->Index();
+		if (SK.leafBits[si] & 1)
+		{
+			if (W.dirty[si]) pvs.hfDirty++;
+			else if (sub->render_sector != nullptr && B.transOwner[SectorOwner(sub->render_sector->Index())]) pvs.hfTrans++;
+			else pvs.hfOther++;
+		}
+		else pvs.hfThings++;
 	}
 
 	auto Level = di->Level;
@@ -3566,60 +4241,23 @@ static void WalkSubsector(HWDrawInfo* di, subsector_t* sub)
 	{
 		int subi = sub->Index();
 		if (W.dirty[subi]) RebuildList(sub, subi);
-		auto& clipper = *di->mClipper;
-		const uint32_t* e = &W.list[SegIndex(sub->firstline)];
-		bool changed = false;
-		for (int n = W.count[subi]; n--; e++)
-		{
-			uint32_t a = *e & WA_MASK;
-			seg_t* seg = &Level->segs[*e & WS_MASK];
-			if (a == WA_FULL) { WalkLine(di, seg, sub, fakesector, hidden); continue; }
-			if (a == WA_MINI && (sub->flags & SSECMF_DRAWN)) continue;
-			angle_t startAngle = clipper.GetClipAngle(seg->v2);
-			angle_t endAngle = clipper.GetClipAngle(seg->v1);
-			if (startAngle - endAngle < ANGLE_180) continue;
-			// AddLine processes the side when this passes (before its own clip range goes in)
-			if ((*e & WA_SKY) && !frameSky && clipper.SafeCheckRange(startAngle, endAngle)) frameSky = true;
-			switch (a)
-			{
-			case WA_ADD:
-				clipper.SafeAddClipRange(startAngle, endAngle);	// a no-op where already covered
-				break;
-			case WA_ADDMARK:
-				if (clipper.SafeCheckRange(startAngle, endAngle))
-				{
-					clipper.SafeAddClipRange(startAngle, endAngle);
-					seg->linedef->flags |= ML_MAPPED;
-					changed = true;
-				}
-				break;
-			case WA_MARK:
-				if (clipper.SafeCheckRange(startAngle, endAngle))
-				{
-					seg->linedef->flags |= ML_MAPPED;
-					changed = true;
-				}
-				break;
-			case WA_MINI:
-				if (clipper.SafeCheckRange(startAngle, endAngle) && (!r_radarclipper || (Level->flags3 & LEVEL3_NOFOGOFWAR)))
-				{
-					sub->flags |= SSECMF_DRAWN;
-					changed = true;
-				}
-				break;
-			}
-		}
-		if (changed) W.dirty[subi] = 1;
+		if (WalkList(di, sub, subi, fakesector, hidden)) RebuildList(sub, subi);
 	}
 
 	if (sector->validcount != validcount)
 	{
 		sector->validcount = validcount;
-		sector->MoreFlags |= SECMF_DRAWN;
+		if (!(sector->MoreFlags & SECMF_DRAWN))
+		{
+			sector->MoreFlags |= SECMF_DRAWN;
+			SkipSectorDrawn(sector);
+		}
 		pvs.secs++;
 		if (gl_render_things && (sector->touching_renderthings || sector->sectorportal_thinglist))
 		{
-			di->RenderThings(sub, fakesector);
+			// all hidden: the sprites they would give cannot be seen
+			if (hidden && SK.on && sector->sectorportal_thinglist == nullptr && ThingsHidden(sector)) pvs.skipThings++;
+			else RenderSectorThings(di, sub, sector, fakesector);
 		}
 	}
 	pvs.subs++;
@@ -3638,6 +4276,7 @@ static void WalkNode(HWDrawInfo* di, void* node)
 	while (!((size_t)node & 1))
 	{
 		node_t* bsp = (node_t*)node;
+		if (cullHidden && SkipHidden(di, bsp)) return;
 		pvs.nodes++;
 		int side = R_PointOnSide(di->viewx, di->viewy, bsp);
 		WalkNode(di, bsp->children[side]);
@@ -3676,6 +4315,7 @@ static void Walk(HWDrawInfo* di, bool drawpsprites)
 	validcount++;
 	double tw = emscripten_get_now();
 	CullBegin(di);
+	SkipBegin(di);
 	cullHidden = false;
 	WalkNode(di, di->Level->HeadNode());
 	cullLastOn = CF.on;
@@ -3778,7 +4418,8 @@ static void WalkCheck(HWDrawInfo* di, const WalkCheckState& before, int ourValid
 	for (unsigned i = 0; i < L->sectors.Size(); i++)
 	{
 		bool gz = L->sectors[i].validcount == validcount;
-		if (gz != (bool)reached[i]) { dSec++; if (firstSec < 0) firstSec = i; }
+		// (a sector of a hidden node walked lightly is not reached: its things were hidden)
+		if (gz != (bool)reached[i] && !(gz && SK.skipStamp.size() == L->sectors.Size() && SK.skipStamp[i] == ourValid)) { dSec++; if (firstSec < 0) firstSec = i; }
 		if (((L->sectors[i].MoreFlags & SECMF_DRAWN) != 0) != (bool)ours.drawnSec[i]) dDrawn++;
 	}
 	for (unsigned i = 0; i < L->lines.Size(); i++)
@@ -3799,8 +4440,14 @@ static void WalkCheck(HWDrawInfo* di, const WalkCheckState& before, int ourValid
 	for (unsigned i = 0; i < L->subsectors.Size(); i++) if (ours.drawnSub[i]) L->subsectors[i].flags |= SSECMF_DRAWN;
 	for (unsigned i = 0; i < L->sectors.Size(); i++) if (ours.drawnSec[i]) L->sectors[i].MoreFlags |= SECMF_DRAWN;
 	di->in_area = ours.area;
-	// subsector lists depend on these flags
-	std::fill(W.dirty.begin(), W.dirty.end(), 1);
+	// subsector lists depend on these flags: when GZDoom's walk marked more, they
+	// are all rebuilt (when the check passed, nothing changed, and the hidden nodes
+	// walked lightly in the next frames are checked as well)
+	if (dLine || dSub || dDrawn)
+	{
+		std::fill(W.dirty.begin(), W.dirty.end(), 1);
+		SkipRecountAll();
+	}
 }
 
 // HWDrawInfo::CreateScene, minus building walls and flats (they are in the
@@ -4143,6 +4790,11 @@ CCMD(pv_stats)
 		pvs.visTris / n, (int)B.idx.size() / 3, pvs.visOwners / n, pvs.transItems / n, pvs.hackFlats / n, pvs.litDraws / n, pvs.litOwners / n, pvs.litSprites / n, pvs.brightSprites / n, 100. * pvs.skyViews / n);
 	Printf("pv_stats walk %.3f ms: %.0f nodes, %.0f subsectors (%.0f hidden, %.0f hidden nodes), %.0f sectors; %.0f walls raised the horizon, %.0f sprites culled; culling in %.0f%% of frames; %.0f hack planes merged\n",
 		pvs.walk / n, pvs.nodes / n, pvs.subs / n, pvs.culledSubs / n, pvs.culledTrees / n, pvs.secs / n, pvs.occWalls / n, pvs.culledThings / n, 100. * pvs.cullFrames / n, pvs.mergedPlanes / n);
+	Printf("pv_stats skip: %.0f hidden nodes walked lightly (%.0f subsectors looked at), things of %.0f hidden sectors skipped; %.0f things of big sectors given to GZDoom, %.0f left out (hidden cells); %.0f segs seen from behind found from their lines%s\n",
+		pvs.skipNodes / n, pvs.lightSubs / n, pvs.skipThings / n, pvs.thingsSeen / n, pvs.cellSkipped / n, pvs.backSkipped / n,
+		pv_backcheck ? (pvs.backWrong > 0 ? " (WRONG ones found!)" : " (all checked)") : "");
+	Printf("pv_stats game tics: %.2f a frame, %.3f ms each: %.3f resetting interpolation, %.3f thinkers\n", pvs.ticks / n, pvs.tickAll / std::max(1.0, pvs.ticks), pvs.tickInterp / std::max(1.0, pvs.ticks), pvs.tickThink / std::max(1.0, pvs.ticks));
+	Printf("pv_stats hidden walked in full: %.0f dirty, %.0f translucent, %.0f other special, %.0f things; hidden nodes not skipped: %.0f special, %.0f things\n", pvs.hfDirty / n, pvs.hfTrans / n, pvs.hfOther / n, pvs.hfThings / n, pvs.sfSpecial / n, pvs.sfThings / n);
 	if (pvs.walkchecks > 0)
 		Printf("pv_walkcheck: %.0f of %.0f frames identical to GZDoom's walk (GZDoom's walk %.3f ms without things)\n",
 			pvs.walkok, pvs.walkchecks, pvs.gzwalk / pvs.walkchecks);
