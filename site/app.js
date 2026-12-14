@@ -58,6 +58,7 @@
   const files = {};           // url -> Uint8Array
   let wasmResponse = null;    // cached Response for streaming compile
   let gameReady = false;
+  let uncapped = false;       // "Uncapped frame rate", fixed when PLAY is pressed
 
   // ------------------------------------------------------------ UI helpers
   function status(text, err) { const s = $('status'); s.textContent = text; s.className = err ? 'err' : ''; }
@@ -402,6 +403,7 @@
     store.set('quality', $('quality').value);
     store.set('gore-' + $('quality').value, $('gore').checked);
     store.set('fps', $('fps').checked);
+    store.set('uncap', uncapped = $('uncap').checked);
     $('play').disabled = true;
     $('play').textContent = 'Starting…';
     try {
@@ -449,10 +451,31 @@
     }
   }
 
+  // ------------------------------------------------------------ frame pacing
+  // The engine's main loop runs once per display refresh (requestAnimationFrame).
+  // "Uncapped frame rate" switches it to Emscripten's setImmediate timing, which
+  // starts the next frame as soon as one is done, like desktop GZDoom with vsync
+  // off (the web build has no vid_maxfps limiter). gzdoom.js is a classic script,
+  // so its timing function is a global. While the tab is hidden the loop goes
+  // back to requestAnimationFrame, which the browser stops, so a background tab
+  // doesn't keep playing and using power.
+  function applyFrameTiming() {
+    if (!uncapped || !gameReady) return;
+    if (typeof window._emscripten_set_main_loop_timing !== 'function') {
+      console.warn('Uncapped frame rate: the engine has no _emscripten_set_main_loop_timing');
+      return;
+    }
+    const fast = !document.hidden;
+    window._emscripten_set_main_loop_timing(fast ? 2 : 1, fast ? 0 : 1);   // EM_TIMING_SETIMMEDIATE / EM_TIMING_RAF
+  }
+
   // ------------------------------------------------------------ callbacks from the engine (EM_ASM)
   window.myApp = {
     loggedIn: false,
     onGameReady() {
+      // The engine calls this right before it starts its main loop (which sets
+      // requestAnimationFrame timing), so switch the timing once that has run.
+      setTimeout(applyFrameTiming);
       if (gameReady) return;
       gameReady = true;
       idbGet('saves').then((bytes) => {
@@ -527,6 +550,8 @@
     $('quality').value = store.get('quality', guessQuality());
     if (softwareGpu() && $('gpuwarn')) $('gpuwarn').hidden = false;
     $('fps').checked = store.get('fps', false);
+    $('uncap').checked = store.get('uncap', false);
+    document.addEventListener('visibilitychange', applyFrameTiming);
     applyPresetUi();
     $('quality').addEventListener('change', applyPresetUi);
     $('play').addEventListener('click', play);
