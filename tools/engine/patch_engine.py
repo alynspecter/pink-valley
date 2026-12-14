@@ -12,6 +12,10 @@ Changes (all in the build, gameplay code is untouched):
     wasm -> JS performance.now() call. Only the `stat` debug readouts and the
     sight-check statistic use them.
   * LINK_OPT becomes overridable from the make command line.
+  * Renderer: redundant per-draw GL state and uniform uploads are skipped.
+  * Fix: script message text (ACS Print, HudMessage) passes its render style
+    as a 32-bit value; WebAssembly passed the union by reference through
+    "...", so the text was drawn with a garbage blend mode.
 """
 import difflib
 import re
@@ -272,6 +276,21 @@ patch(GLES + 'gles_renderstate.cpp',
       '\telse if (activeShader->cur->currentModelMatrixState)\n\t{\n\t\tactiveShader->cur->currentModelMatrixState = false;\n'
       '\t\tactiveShader->cur->muModelMatrix.Set(&identityMatrix);\n'
       '\t\tactiveShader->cur->muNormalModelMatrix.Set(&identityMatrix);\n\t}\n')
+
+
+# --- 3c. Render styles passed through "..." -------------------------------------
+# DTA_RenderStyle reads a style's 32-bit value from the C varargs tag list.
+# The HUD message code (ACS Print, HudMessage) and the cast call passed the
+# FRenderStyle union itself. On x86 a 4-byte union travels like an int, but the
+# WebAssembly C ABI passes a union *by reference*, so the drawer took a memory
+# address for the style. Print text came out as a dim see-through smear (the
+# fuzz blend) instead of the font's own colours. Pass the 32-bit value, as
+# am_map.cpp already does.
+patch('src/g_statusbar/hudmessages.cpp', 'DTA_RenderStyle, Style,', 'DTA_RenderStyle, Style.AsDWORD,', count=8)
+patch('src/intermission/intermission.cpp', 'DTA_RenderStyle, mDefaults->RenderStyle,',
+      'DTA_RenderStyle, mDefaults->RenderStyle.AsDWORD,')
+patch('src/rendering/swrenderer/things/r_playersprite.cpp', 'DTA_RenderStyle, sprite.RenderStyle,',
+      'DTA_RenderStyle, sprite.RenderStyle.AsDWORD,')
 
 
 # --- 4. Optional: multithreaded build (--threads) ------------------------------

@@ -28,6 +28,9 @@ tools/                 asset pipeline; tools/engine/ = engine patches, fast rend
 ## The HUD
 The mod's HUD is the "fullscreen" bar in its `SBARINFO`, which GZDoom draws at screen size 11. A stray `}` in that file stops GZDoom from reading the rest, so at the status-bar sizes (3–10; GZDoom's default is 10) no HUD appears at all, on desktop too. The launcher therefore starts at size 11 (saved settings at 3–10 are moved to 11; 12, HUD off, is kept). While the mouse is captured, the Fullscreen and Quit buttons are hidden so they don't cover the HUD's key icons.
 
+## Message text
+In the browser, text printed by map scripts (ACS `Print` and `HudMessage`, such as "AUTORITY IS DEAD…") was drawn as a faint, see-through smear. GZDoom hands the text's render style to its 2D drawer through a C variable-argument list. On a PC a 4-byte value like that travels as a plain number, but WebAssembly passes it as a pointer, so the drawer read a memory address as the style. `tools/engine/patch_engine.py` passes the 32-bit value instead, as GZDoom's automap already does. The text now shows in the font's own solid colors (white for the mod's small font), as on desktop.
+
 ## Hosting on GitHub Pages
 1. Create a GitHub repository and push this folder to its `main` branch. Every file is under GitHub's 100 MB limit, so Git LFS is not needed.
 2. In the repo, open **Settings → Pages** and set **Source** to **GitHub Actions**.
