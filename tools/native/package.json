@@ -1,1 +1,0 @@
-{ "name": "pv-native-tools", "private": true, "type": "module", "dependencies": { "earcut": "^3.0.1" } }

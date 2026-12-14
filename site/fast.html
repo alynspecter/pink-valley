@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pink Valley - fast renderer test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px monospace; overflow: hidden; }
+  canvas { width: 100vw; height: 100vh; display: block; outline: none; }
+  #hud { position: fixed; left: 6px; bottom: 4px; z-index: 2; white-space: pre; text-shadow: 0 0 3px #000; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="hud">loading...</div>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<script>
+  // development page: always load the current scripts
+  for (const f of ['pvdraw', 'profile', 'check', 'boot']) document.write(`<script src="fast/${f}.js?v=${Date.now()}"><\/script>`);
+</script>
+</body>
+</html>

@@ -4,6 +4,11 @@
 // kept in Cache Storage, so later launches run with no download), writes the
 // data into the engine's in-memory filesystem and boots it with the chosen
 // quality preset. Saves and the engine config persist in IndexedDB.
+//
+// The engine is GZDoom with the fast renderer (engine/, built by tools/engine/build.mjs):
+// GZDoom runs the game and builds the level geometry once with its own code;
+// fast/pvdraw.js draws the 3D view in a few batched WebGL calls per frame.
+// ?pv=0 starts with GZDoom's own renderer instead (console: pv_fast 0/1).
 'use strict';
 
 (function () {
@@ -13,7 +18,8 @@
   const $ = (id) => document.getElementById(id);
 
   // Files to fetch. Sizes and hashes come from manifest.json (made by tools/make_manifest.py).
-  const ENGINE = ['engine/gzdoom.wasm', 'engine/gzdoom.data'];
+  const ENGINE_DIR = 'engine/';
+  const ENGINE = [ENGINE_DIR + 'gzdoom.wasm', ENGINE_DIR + 'gzdoom.data'];
   const DATA = ['data/freedoom2.wad', 'data/pv-core.pk3', 'data/pv-maps.pk3', 'data/pv-music.pk3', 'data/pv-web.pk3'];
 
   // Quality presets: GZDoom cvars passed on the command line. `lowmem` shrinks
@@ -189,6 +195,7 @@
     const gore = $('gore').checked;
     args.push('+set', 'explodey', gore ? '1' : '0');
     args.push('+vid_fps', $('fps').checked ? '1' : '0');
+    if (/[?&]pv=0\b/.test(location.search)) args.push('+pv_fast', '0');
     return { args, lowmem: p.lowmem };
   }
 
@@ -309,17 +316,18 @@
   }
 
   function bootEngine() {
-    installGlShadow($('canvas'));
+    // the fast renderer keeps its own copy of the GL state GZDoom reads back
+    if (!window.PVDraw) installGlShadow($('canvas'));
     return new Promise((resolve, reject) => {
       window.Module = {
         noInitialRun: true,
         canvas: $('canvas'),
         print: log,
         printErr: log,
-        locateFile: (p) => 'engine/' + p,
+        locateFile: (p) => ENGINE_DIR + p,
         setStatus: (t) => { if (t) console.log('[engine]', t); },
         getPreloadedPackage: (name, size) => {
-          const b = files['engine/gzdoom.data'];
+          const b = files[ENGINE_DIR + 'gzdoom.data'];
           return b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer;
         },
         instantiateWasm: (imports, receive) => {
@@ -330,19 +338,21 @@
               .catch(async (e) => {
                 console.warn('streaming compile failed, retrying', e);
                 const c = await openCache();
-                const r = await c.match(keyFor('engine/gzdoom.wasm'));
+                const r = await c.match(keyFor(ENGINE_DIR + 'gzdoom.wasm'));
                 return viaBytes(await r.arrayBuffer());
               })
-            : viaBytes(files['engine/gzdoom.wasm']);
+            : viaBytes(files[ENGINE_DIR + 'gzdoom.wasm']);
           p.catch(reject);
           return {};
         },
         onRuntimeInitialized: resolve,
         onAbort: (what) => reject(new Error('Engine stopped: ' + what)),
       };
+      if (window.PVDraw) PVDraw.install($('canvas'));
       const s = document.createElement('script');
-      s.src = 'engine/gzdoom.js?v=' + (manifest.files['engine/gzdoom.js'] ? manifest.files['engine/gzdoom.js'].hash : '0');
-      s.onerror = () => reject(new Error('Could not load engine/gzdoom.js'));
+      const js = ENGINE_DIR + 'gzdoom.js';
+      s.src = js + '?v=' + (manifest.files[js] ? manifest.files[js].hash : '0');
+      s.onerror = () => reject(new Error('Could not load ' + js));
       document.body.appendChild(s);
     });
   }
@@ -366,7 +376,8 @@
   async function seedConfig() {
     let ini = await idbGet('config');
     if (!ini || !ini.length) {
-      const r = await fetch('engine/gzdoom.ini?v=' + (manifest.files['engine/gzdoom.ini'] || {}).hash);
+      const ini0 = ENGINE_DIR + 'gzdoom.ini';
+      const r = await fetch(ini0 + '?v=' + (manifest.files[ini0] || {}).hash);
       ini = new Uint8Array(await r.arrayBuffer());
     }
     mkdirs(CONFIG_PATH.slice(0, CONFIG_PATH.lastIndexOf('/')));
@@ -394,8 +405,8 @@
         memfsArgs.push(name);
         if (u === DATA[0]) memfsArgs.push('-file');
       }
-      files['engine/gzdoom.data'] = null;
-      files['engine/gzdoom.wasm'] = null;
+      files[ENGINE_DIR + 'gzdoom.data'] = null;
+      files[ENGINE_DIR + 'gzdoom.wasm'] = null;
       await seedConfig();
 
       const { args, lowmem } = presetArgs();
@@ -419,7 +430,7 @@
       $('play').textContent = 'Try again';
       $('play').disabled = false;
       started = false;
-      if (window.Module && Module.calledRun === undefined && document.querySelector('script[src^="engine/gzdoom.js"]')) {
+      if (window.Module && Module.calledRun === undefined && document.querySelector(`script[src^="${ENGINE_DIR}gzdoom.js"]`)) {
         // A half-booted engine cannot be restarted in place.
         $('play').onclick = () => location.reload();
       }

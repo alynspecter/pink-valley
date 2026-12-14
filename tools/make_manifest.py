@@ -26,13 +26,15 @@ for folder in ('engine', 'data'):
 json.dump({'files': out}, open(os.path.join(SITE, 'manifest.json'), 'w'), indent=1)
 print(json.dumps(out, indent=1))
 
-# Point index.html at the current app.js by content hash, so a fresh page never
+# Point index.html at the current scripts by content hash, so a fresh page never
 # runs against a stale cached script (GitHub Pages lets browsers cache 10 min).
 import re
 idx = os.path.join(SITE, 'index.html')
-app_hash = hashlib.sha1(open(os.path.join(SITE, 'app.js'), 'rb').read()).hexdigest()[:12]
-html = open(idx, encoding='utf-8').read()
-new = re.sub(r'<script src="app\.js(\?v=[0-9a-f]*)?"></script>', f'<script src="app.js?v={app_hash}"></script>', html)
+html = open(idx, encoding='utf-8', newline='').read()
+new = html
+for script in ('app.js', 'fast/pvdraw.js'):
+    h = hashlib.sha1(open(os.path.join(SITE, script), 'rb').read()).hexdigest()[:12]
+    new = re.sub(r'<script src="' + re.escape(script) + r'(\?v=[0-9a-f]*)?"></script>', f'<script src="{script}?v={h}"></script>', new)
+    print(f'index.html -> {script}?v={h}')
 if new != html:
     open(idx, 'w', encoding='utf-8', newline='').write(new)
-print(f'index.html -> app.js?v={app_hash}')

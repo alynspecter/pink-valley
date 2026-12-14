@@ -9,12 +9,12 @@
    "hash": "1ac2b67d96ae"
   },
   "engine/gzdoom.js": {
-   "size": 689640,
-   "hash": "a233d3244826"
+   "size": 691124,
+   "hash": "0b7b21a84c5b"
   },
   "engine/gzdoom.wasm": {
-   "size": 12016853,
-   "hash": "f80c32fdd026"
+   "size": 12143314,
+   "hash": "c50992d22741"
   },
   "data/freedoom2.wad": {
    "size": 8783190,

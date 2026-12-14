@@ -1,7 +1,0 @@
-#include "zcommon.acs"
-
-script "pp" ENTER
- {
-	ChangeSky("SKY14","SKY14");
-	SetMusic("D_DM2TTL");
- }
