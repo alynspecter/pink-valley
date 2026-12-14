@@ -6,15 +6,15 @@
   },
   "engine/gzdoom.ini": {
    "size": 20083,
-   "hash": "1ac2b67d96ae"
+   "hash": "05d44efde54c"
   },
   "engine/gzdoom.js": {
    "size": 691124,
    "hash": "0b7b21a84c5b"
   },
   "engine/gzdoom.wasm": {
-   "size": 12143314,
-   "hash": "c50992d22741"
+   "size": 12144056,
+   "hash": "df26f35cf5a4"
   },
   "data/freedoom2.wad": {
    "size": 8783190,

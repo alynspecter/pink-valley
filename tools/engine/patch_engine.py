@@ -221,6 +221,59 @@ patch(GLES + 'gles_renderstate.h',
       '\tfloat mLastBiasFactor = 0, mLastBiasUnits = 0;\n')
 
 
+# --- 3b. Buffer the model, normal and texture matrices --------------------------
+# In GZDoom 4.14 every 2D image and text character (HUD, console, messages,
+# menus) carries a model matrix: the 2D drawer's transform, normally the
+# identity. The GLES renderer re-sent it, plus a freshly computed normal matrix,
+# on every draw. Buffer them per program like the view matrices above; the
+# mod's HUD went from about 136 to 86 WebGL calls a frame.
+patch(GLES + 'gles_shader.h',
+      '\tvoid Set(const VSMatrix* newvalue)\n\t{\n\t\tif (memcmp(newvalue, &mBuffer, sizeof(mBuffer)))\n\t\t{\n'
+      '\t\t\tmBuffer = *newvalue;\n\t\t\tglUniformMatrix4fv(mIndex, 1, false, (float*)newvalue);\n\t\t}\n\t}\n',
+      '\tbool Set(const VSMatrix* newvalue)\t// [web] true if it was uploaded\n\t{\n'
+      '\t\tif (memcmp(newvalue, &mBuffer, sizeof(mBuffer)))\n\t\t{\n'
+      '\t\t\tmBuffer = *newvalue;\n\t\t\tglUniformMatrix4fv(mIndex, 1, false, (float*)newvalue);\n'
+      '\t\t\treturn true;\n\t\t}\n\t\treturn false;\n\t}\n')
+patch(GLES + 'gles_shader.h',
+      '\t\tFBufferedUniformMat4fv muNormalViewMatrix;\n',
+      '\t\tFBufferedUniformMat4fv muNormalViewMatrix;\n'
+      '\t\tFBufferedUniformMat4fv muModelMatrix;\t// [web] buffered, see ApplyShader\n'
+      '\t\tFBufferedUniformMat4fv muNormalModelMatrix;\n'
+      '\t\tFBufferedUniformMat4fv muTextureMatrix;\n')
+patch(GLES + 'gles_shader.cpp',
+      '\tshaderData->modelmatrix_index = glGetUniformLocation(shaderData->hShader, "ModelMatrix");\n',
+      '\tshaderData->modelmatrix_index = glGetUniformLocation(shaderData->hShader, "ModelMatrix");\n'
+      '\tshaderData->muModelMatrix.Init(shaderData->hShader, "ModelMatrix");\t// [web]\n'
+      '\tshaderData->muNormalModelMatrix.Init(shaderData->hShader, "NormalModelMatrix");\n'
+      '\tshaderData->muTextureMatrix.Init(shaderData->hShader, "TextureMatrix");\n')
+patch(GLES + 'gles_renderstate.cpp',
+      '\tif (mTextureMatrixEnabled)\n\t{\n\t\tmatrixToGL(mTextureMatrix, activeShader->cur->texturematrix_index);\n'
+      '\t\tactiveShader->cur->currentTextureMatrixState = true;\n\t}\n'
+      '\telse if (activeShader->cur->currentTextureMatrixState)\n\t{\n\t\tactiveShader->cur->currentTextureMatrixState = false;\n'
+      '\t\tmatrixToGL(identityMatrix, activeShader->cur->texturematrix_index);\n\t}\n\n'
+      '\tif (mModelMatrixEnabled)\n\t{\n\t\tmatrixToGL(mModelMatrix, activeShader->cur->modelmatrix_index);\n'
+      '\t\tVSMatrix norm;\n\t\tnorm.computeNormalMatrix(mModelMatrix);\n'
+      '\t\tmatrixToGL(norm, activeShader->cur->normalmodelmatrix_index);\n'
+      '\t\tactiveShader->cur->currentModelMatrixState = true;\n\t}\n'
+      '\telse if (activeShader->cur->currentModelMatrixState)\n\t{\n\t\tactiveShader->cur->currentModelMatrixState = false;\n'
+      '\t\tmatrixToGL(identityMatrix, activeShader->cur->modelmatrix_index);\n'
+      '\t\tmatrixToGL(identityMatrix, activeShader->cur->normalmodelmatrix_index);\n\t}\n',
+      '\t// [web] buffered per program: unchanged matrices are not re-sent, and the\n'
+      '\t// normal matrix is only recomputed when the model matrix changes.\n'
+      '\tif (mTextureMatrixEnabled)\n\t{\n\t\tactiveShader->cur->muTextureMatrix.Set(&mTextureMatrix);\n'
+      '\t\tactiveShader->cur->currentTextureMatrixState = true;\n\t}\n'
+      '\telse if (activeShader->cur->currentTextureMatrixState)\n\t{\n\t\tactiveShader->cur->currentTextureMatrixState = false;\n'
+      '\t\tactiveShader->cur->muTextureMatrix.Set(&identityMatrix);\n\t}\n\n'
+      '\tif (mModelMatrixEnabled)\n\t{\n'
+      '\t\tif (activeShader->cur->muModelMatrix.Set(&mModelMatrix))\n\t\t{\n'
+      '\t\t\tVSMatrix norm;\n\t\t\tnorm.computeNormalMatrix(mModelMatrix);\n'
+      '\t\t\tactiveShader->cur->muNormalModelMatrix.Set(&norm);\n\t\t}\n'
+      '\t\tactiveShader->cur->currentModelMatrixState = true;\n\t}\n'
+      '\telse if (activeShader->cur->currentModelMatrixState)\n\t{\n\t\tactiveShader->cur->currentModelMatrixState = false;\n'
+      '\t\tactiveShader->cur->muModelMatrix.Set(&identityMatrix);\n'
+      '\t\tactiveShader->cur->muNormalModelMatrix.Set(&identityMatrix);\n\t}\n')
+
+
 # --- 4. Optional: multithreaded build (--threads) ------------------------------
 # Desktop GZDoom processes walls, flats and sprites on a worker thread while the
 # main thread walks the BSP (gl_multithread). The web build had that switched

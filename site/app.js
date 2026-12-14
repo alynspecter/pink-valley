@@ -373,6 +373,18 @@
     FS.close(st);
   }
 
+  // The mod's HUD is its SBARINFO "fullscreen" bar, which GZDoom draws at
+  // screen size 11. A stray "}" in that SBARINFO stops GZDoom from reading the
+  // rest, so the status-bar sizes (3-10, GZDoom's default is 10) draw no HUD at
+  // all, on desktop too. Saved configs at those sizes start at 11 instead;
+  // 12 (HUD turned off) is kept.
+  function fullscreenHud(ini) {
+    let s = '';
+    for (let i = 0; i < ini.length; i += 8192) s += String.fromCharCode.apply(null, ini.subarray(i, i + 8192));
+    const t = s.replace(/^screenblocks=(\d+)/gm, (all, v) => (+v < 11 ? 'screenblocks=11' : all));
+    return t === s ? ini : Uint8Array.from(t, (c) => c.charCodeAt(0));
+  }
+
   async function seedConfig() {
     let ini = await idbGet('config');
     if (!ini || !ini.length) {
@@ -381,7 +393,7 @@
       ini = new Uint8Array(await r.arrayBuffer());
     }
     mkdirs(CONFIG_PATH.slice(0, CONFIG_PATH.lastIndexOf('/')));
-    FS.writeFile(CONFIG_PATH, ini);
+    FS.writeFile(CONFIG_PATH, fullscreenHud(ini));
   }
 
   async function play() {
@@ -520,6 +532,11 @@
     $('play').addEventListener('click', play);
     $('btnFs').addEventListener('click', toggleFs);
     $('btnQuit').addEventListener('click', () => location.reload());
+    // The buttons sit over the HUD's key icons (top right): hide them while
+    // the mouse is captured for play; Esc releases it and shows them again.
+    document.addEventListener('pointerlockchange', () => {
+      $('hud').style.visibility = document.pointerLockElement ? 'hidden' : '';
+    });
     $('clear').addEventListener('click', async () => {
       if (!confirm('Delete the downloaded game files? Your saves are kept. The game will download again next time.')) return;
       try { await caches.delete(CACHE); } catch (e) { /* ignore */ }

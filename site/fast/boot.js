@@ -103,7 +103,7 @@ class PVBench : EventHandler {
   });
 
   async function fetchBytes(url) {
-    const r = await fetch(url);
+    const r = await fetch(url, { cache: 'no-cache' });   // development page: never a stale copy
     if (!r.ok) throw new Error(url + ': ' + r.status);
     return new Uint8Array(await r.arrayBuffer());
   }
@@ -164,6 +164,7 @@ class PVBench : EventHandler {
     const nudge = () => window.dispatchEvent(new Event('resize'));
     requestAnimationFrame(nudge); setTimeout(nudge, 100); setTimeout(nudge, 1000);
     say('running');
+    setTimeout(() => { hud.style.display = 'none'; }, 3000);   // keep the game's HUD corner clear
   }
-  main().catch((e) => { console.error(e); say('ERROR: ' + (e.message || e)); });
+  main().catch((e) => { console.error(e); hud.style.display = ''; say('ERROR: ' + (e.message || e)); });
 })();
